@@ -162,10 +162,21 @@ func (s *server) Execute(req *remoteexecution.ExecuteRequest, stream remoteexecu
 		Message: "Hello World execution completed successfully",
 	}
 	
+	// ExecuteOperationMetadataを作成
+	metadata := &remoteexecution.ExecuteOperationMetadata{
+		Stage:        remoteexecution.ExecutionStage_COMPLETED,
+		ActionDigest: req.ActionDigest,
+	}
+	
 	// Operationを作成
 	operation := &longrunning.Operation{
 		Name: operationName,
 		Done: true,
+	}
+	
+	// メタデータをOperationにセット
+	if metadataAny, err := anypb.New(metadata); err == nil {
+		operation.Metadata = metadataAny
 	}
 	
 	// レスポンスをOperationにセット
@@ -201,9 +212,23 @@ func (s *server) WaitExecution(req *remoteexecution.WaitExecutionRequest, stream
 		Message: "WaitExecution completed successfully",
 	}
 	
+	// WaitExecutionのメタデータを作成（ダミーのaction_digest）
+	waitMetadata := &remoteexecution.ExecuteOperationMetadata{
+		Stage: remoteexecution.ExecutionStage_COMPLETED,
+		ActionDigest: &remoteexecution.Digest{
+			Hash:      "dummy-wait-execution-hash",
+			SizeBytes: 1,
+		},
+	}
+	
 	operation := &longrunning.Operation{
 		Name: req.Name,
 		Done: true,
+	}
+	
+	// メタデータをOperationにセット
+	if metadataAny, err := anypb.New(waitMetadata); err == nil {
+		operation.Metadata = metadataAny
 	}
 	
 	if responseAny, err := anypb.New(executeResp); err == nil {

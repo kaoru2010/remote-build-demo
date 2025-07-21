@@ -65,6 +65,15 @@ func main() {
 
 		fmt.Printf("Operation: %s, Done: %t\n", operation.Name, operation.Done)
 		
+		// メタデータの表示
+		if metadata := operation.GetMetadata(); metadata != nil {
+			var execMetadata remoteexecution.ExecuteOperationMetadata
+			if err := metadata.UnmarshalTo(&execMetadata); err == nil {
+				fmt.Printf("Metadata - Stage: %v, Action Hash: %s\n", 
+					execMetadata.Stage, execMetadata.ActionDigest.Hash)
+			}
+		}
+		
 		if operation.Done {
 			// レスポンスの詳細を表示
 			if response := operation.GetResponse(); response != nil {
@@ -104,6 +113,15 @@ func main() {
 		}
 
 		fmt.Printf("Wait Operation: %s, Done: %t\n", operation.Name, operation.Done)
+		
+		// Wait Executionのメタデータ表示
+		if metadata := operation.GetMetadata(); metadata != nil {
+			var execMetadata remoteexecution.ExecuteOperationMetadata
+			if err := metadata.UnmarshalTo(&execMetadata); err == nil {
+				fmt.Printf("Wait Metadata - Stage: %v, Action Hash: %s\n", 
+					execMetadata.Stage, execMetadata.ActionDigest.Hash)
+			}
+		}
 		
 		if operation.Done {
 			if response := operation.GetResponse(); response != nil {
