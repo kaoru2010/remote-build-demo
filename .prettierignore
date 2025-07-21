@@ -1,0 +1,15 @@
+# Dependencies
+node_modules/
+pnpm-lock.yaml
+
+# Build artifacts
+bin/
+dist/
+
+# Remote APIs (外部依存)
+remote-apis/
+
+# Generated files
+*.generated.*
+*.pb.go
+*_grpc.pb.go 

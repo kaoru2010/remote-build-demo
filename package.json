@@ -1,0 +1,24 @@
+{
+  "name": "remote-build-demo",
+  "version": "1.0.0",
+  "description": "Bazel Remote Execution APIを使用したgRPCサーバーのHello Worldデモ",
+  "main": "index.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1",
+    "format": "prettier --write .",
+    "format:check": "prettier --check ."
+  },
+  "keywords": [
+    "grpc",
+    "bazel",
+    "remote-execution",
+    "go"
+  ],
+  "author": "",
+  "license": "ISC",
+  "packageManager": "pnpm@10.11.1",
+  "devDependencies": {
+    "prettier": "^3.6.2",
+    "prettier-plugin-toml": "^2.0.6"
+  }
+}

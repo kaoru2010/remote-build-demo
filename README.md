@@ -21,6 +21,7 @@ remote-build-demo/
 - mise ([mise-en-place](https://mise.jdx.dev/))
 
 mise環境でGoの設定：
+
 ```bash
 mise install
 ```
@@ -47,6 +48,7 @@ go build -o bin/client ./cmd/client
 ```
 
 サーバーが起動すると以下のようなメッセージが表示されます：
+
 ```
 Remote execution gRPC server listening at [::]:50051
 ```
@@ -60,6 +62,7 @@ Remote execution gRPC server listening at [::]:50051
 ```
 
 オプション指定：
+
 ```bash
 ./bin/client -server localhost:50051 -instance my-instance
 ```
@@ -67,14 +70,16 @@ Remote execution gRPC server listening at [::]:50051
 ### 実行例
 
 サーバー側：
+
 ```
 Remote execution gRPC server listening at [::]:50051
-GetCapabilities called with instance_name: 
+GetCapabilities called with instance_name:
 ```
 
 クライアント側：
+
 ```
-Calling GetCapabilities with instance_name: 
+Calling GetCapabilities with instance_name:
 Server Capabilities:
   API Version - Low: 2.0.0, High: 2.0.0
   Cache Capabilities:
@@ -111,4 +116,4 @@ go = "1.24.2"
 
 - `github.com/bazelbuild/remote-apis`: Bazel Remote Execution API定義
 - `google.golang.org/grpc`: gRPCライブラリ
-- `google.golang.org/protobuf`: Protocol Buffersライブラリ 
+- `google.golang.org/protobuf`: Protocol Buffersライブラリ
