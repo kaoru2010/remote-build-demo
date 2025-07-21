@@ -8,14 +8,15 @@ import (
 	"net"
 	"time"
 
+	"google.golang.org/genproto/googleapis/longrunning"
+	grpcstatus "google.golang.org/genproto/googleapis/rpc/status"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/reflection"
 	"google.golang.org/grpc/status"
-	grpcstatus "google.golang.org/genproto/googleapis/rpc/status"
-	"google.golang.org/genproto/googleapis/longrunning"
 	"google.golang.org/protobuf/types/known/anypb"
-	
+	"google.golang.org/protobuf/types/known/timestamppb"
+
 	remoteexecution "github.com/bazelbuild/remote-apis/build/bazel/remote/execution/v2"
 	"github.com/bazelbuild/remote-apis/build/bazel/semver"
 )
@@ -29,7 +30,7 @@ type server struct {
 
 func (s *server) GetCapabilities(ctx context.Context, req *remoteexecution.GetCapabilitiesRequest) (*remoteexecution.ServerCapabilities, error) {
 	log.Printf("GetCapabilities called with instance_name: %s", req.InstanceName)
-	
+
 	// Hello World的なレスポンスを返す
 	capabilities := &remoteexecution.ServerCapabilities{
 		CacheCapabilities: &remoteexecution.CacheCapabilities{
@@ -78,7 +79,7 @@ func (s *server) GetCapabilities(ctx context.Context, req *remoteexecution.GetCa
 			Patch: 0,
 		},
 	}
-	
+
 	return capabilities, nil
 }
 
@@ -86,7 +87,7 @@ func (s *server) GetCapabilities(ctx context.Context, req *remoteexecution.GetCa
 
 func (s *server) FindMissingBlobs(ctx context.Context, req *remoteexecution.FindMissingBlobsRequest) (*remoteexecution.FindMissingBlobsResponse, error) {
 	log.Printf("FindMissingBlobs called with instance_name: %s, blob count: %d", req.InstanceName, len(req.BlobDigests))
-	
+
 	// Hello World実装: すべてのblobが見つからないと返す
 	return &remoteexecution.FindMissingBlobsResponse{
 		MissingBlobDigests: req.BlobDigests,
@@ -95,7 +96,7 @@ func (s *server) FindMissingBlobs(ctx context.Context, req *remoteexecution.Find
 
 func (s *server) BatchUpdateBlobs(ctx context.Context, req *remoteexecution.BatchUpdateBlobsRequest) (*remoteexecution.BatchUpdateBlobsResponse, error) {
 	log.Printf("BatchUpdateBlobs called with instance_name: %s, request count: %d", req.InstanceName, len(req.Requests))
-	
+
 	// Hello World実装: すべて成功したと返す
 	responses := make([]*remoteexecution.BatchUpdateBlobsResponse_Response, len(req.Requests))
 	for i, blobReq := range req.Requests {
@@ -106,7 +107,7 @@ func (s *server) BatchUpdateBlobs(ctx context.Context, req *remoteexecution.Batc
 			},
 		}
 	}
-	
+
 	return &remoteexecution.BatchUpdateBlobsResponse{
 		Responses: responses,
 	}, nil
@@ -114,7 +115,7 @@ func (s *server) BatchUpdateBlobs(ctx context.Context, req *remoteexecution.Batc
 
 func (s *server) BatchReadBlobs(ctx context.Context, req *remoteexecution.BatchReadBlobsRequest) (*remoteexecution.BatchReadBlobsResponse, error) {
 	log.Printf("BatchReadBlobs called with instance_name: %s, digest count: %d", req.InstanceName, len(req.Digests))
-	
+
 	// Hello World実装: 空のデータを返す
 	responses := make([]*remoteexecution.BatchReadBlobsResponse_Response, len(req.Digests))
 	for i, digest := range req.Digests {
@@ -126,7 +127,7 @@ func (s *server) BatchReadBlobs(ctx context.Context, req *remoteexecution.BatchR
 			},
 		}
 	}
-	
+
 	return &remoteexecution.BatchReadBlobsResponse{
 		Responses: responses,
 	}, nil
@@ -134,7 +135,7 @@ func (s *server) BatchReadBlobs(ctx context.Context, req *remoteexecution.BatchR
 
 func (s *server) GetTree(req *remoteexecution.GetTreeRequest, stream remoteexecution.ContentAddressableStorage_GetTreeServer) error {
 	log.Printf("GetTree called with instance_name: %s", req.InstanceName)
-	
+
 	// Hello World実装: 空のディレクトリを返す
 	return status.Errorf(codes.NotFound, "tree not found")
 }
@@ -142,18 +143,44 @@ func (s *server) GetTree(req *remoteexecution.GetTreeRequest, stream remoteexecu
 // Execution サービスの実装
 
 func (s *server) Execute(req *remoteexecution.ExecuteRequest, stream remoteexecution.Execution_ExecuteServer) error {
-	log.Printf("Execute called with instance_name: %s, action_digest: %s", 
+	log.Printf("Execute called with instance_name: %s, action_digest: %s",
 		req.InstanceName, req.ActionDigest.Hash)
-	
+
 	// Hello World実装: 簡単な成功レスポンスを返す
 	operationName := fmt.Sprintf("operations/hello-world-%d", time.Now().Unix())
-	
+
+	// 実行時刻の設定
+	now := time.Now()
+	queuedTime := now.Add(-5 * time.Second)        // 5秒前にキューイング
+	workerStartTime := now.Add(-4 * time.Second)   // 4秒前にワーカー開始
+	inputFetchStart := now.Add(-3 * time.Second)   // 3秒前に入力取得開始
+	inputFetchEnd := now.Add(-2 * time.Second)     // 2秒前に入力取得完了
+	executionStart := now.Add(-2 * time.Second)    // 2秒前に実行開始
+	executionEnd := now.Add(-1 * time.Second)      // 1秒前に実行完了
+	outputUploadStart := now.Add(-1 * time.Second) // 1秒前に出力アップロード開始
+	workerEndTime := now                           // 現在時刻でワーカー完了
+
+	// ExecutedActionMetadataを作成
+	executedActionMetadata := &remoteexecution.ExecutedActionMetadata{
+		Worker:                         "hello-world-worker-1",
+		QueuedTimestamp:                timestamppb.New(queuedTime),
+		WorkerStartTimestamp:           timestamppb.New(workerStartTime),
+		WorkerCompletedTimestamp:       timestamppb.New(workerEndTime),
+		InputFetchStartTimestamp:       timestamppb.New(inputFetchStart),
+		InputFetchCompletedTimestamp:   timestamppb.New(inputFetchEnd),
+		ExecutionStartTimestamp:        timestamppb.New(executionStart),
+		ExecutionCompletedTimestamp:    timestamppb.New(executionEnd),
+		OutputUploadStartTimestamp:     timestamppb.New(outputUploadStart),
+		OutputUploadCompletedTimestamp: timestamppb.New(now),
+	}
+
 	// ExecuteResponseを作成
 	executeResp := &remoteexecution.ExecuteResponse{
 		Result: &remoteexecution.ActionResult{
-			ExitCode: 0,
-			StdoutRaw: []byte("Hello World from Remote Execution!"),
-			StderrRaw: []byte(""),
+			ExitCode:          0,
+			StdoutRaw:         []byte("Hello World from Remote Execution!"),
+			StderrRaw:         []byte(""),
+			ExecutionMetadata: executedActionMetadata, // ExecutedActionMetadataを追加
 		},
 		CachedResult: false,
 		Status: &grpcstatus.Status{
@@ -161,49 +188,76 @@ func (s *server) Execute(req *remoteexecution.ExecuteRequest, stream remoteexecu
 		},
 		Message: "Hello World execution completed successfully",
 	}
-	
-	// ExecuteOperationMetadataを作成
+
+	// ExecuteOperationMetadataを作成（partial_execution_metadataも含む）
 	metadata := &remoteexecution.ExecuteOperationMetadata{
-		Stage:        remoteexecution.ExecutionStage_COMPLETED,
-		ActionDigest: req.ActionDigest,
+		Stage:                    remoteexecution.ExecutionStage_COMPLETED,
+		ActionDigest:             req.ActionDigest,
+		PartialExecutionMetadata: executedActionMetadata, // 実行メタデータも含める
 	}
-	
+
 	// Operationを作成
 	operation := &longrunning.Operation{
 		Name: operationName,
 		Done: true,
 	}
-	
+
 	// メタデータをOperationにセット
 	if metadataAny, err := anypb.New(metadata); err == nil {
 		operation.Metadata = metadataAny
 	}
-	
+
 	// レスポンスをOperationにセット
 	if responseAny, err := anypb.New(executeResp); err == nil {
 		operation.Result = &longrunning.Operation_Response{
 			Response: responseAny,
 		}
 	}
-	
+
 	// ストリームに送信
 	if err := stream.Send(operation); err != nil {
 		return err
 	}
-	
+
 	log.Printf("Execute completed: %s", operationName)
 	return nil
 }
 
 func (s *server) WaitExecution(req *remoteexecution.WaitExecutionRequest, stream remoteexecution.Execution_WaitExecutionServer) error {
 	log.Printf("WaitExecution called with operation name: %s", req.Name)
-	
+
+	// WaitExecutionの実行時刻設定
+	now := time.Now()
+	queuedTime := now.Add(-10 * time.Second)       // 10秒前にキューイング
+	workerStartTime := now.Add(-8 * time.Second)   // 8秒前にワーカー開始
+	inputFetchStart := now.Add(-6 * time.Second)   // 6秒前に入力取得開始
+	inputFetchEnd := now.Add(-4 * time.Second)     // 4秒前に入力取得完了
+	executionStart := now.Add(-4 * time.Second)    // 4秒前に実行開始
+	executionEnd := now.Add(-2 * time.Second)      // 2秒前に実行完了
+	outputUploadStart := now.Add(-2 * time.Second) // 2秒前に出力アップロード開始
+	workerEndTime := now                           // 現在時刻でワーカー完了
+
+	// WaitExecution用のExecutedActionMetadataを作成
+	waitExecutedActionMetadata := &remoteexecution.ExecutedActionMetadata{
+		Worker:                         "hello-world-worker-wait",
+		QueuedTimestamp:                timestamppb.New(queuedTime),
+		WorkerStartTimestamp:           timestamppb.New(workerStartTime),
+		WorkerCompletedTimestamp:       timestamppb.New(workerEndTime),
+		InputFetchStartTimestamp:       timestamppb.New(inputFetchStart),
+		InputFetchCompletedTimestamp:   timestamppb.New(inputFetchEnd),
+		ExecutionStartTimestamp:        timestamppb.New(executionStart),
+		ExecutionCompletedTimestamp:    timestamppb.New(executionEnd),
+		OutputUploadStartTimestamp:     timestamppb.New(outputUploadStart),
+		OutputUploadCompletedTimestamp: timestamppb.New(now),
+	}
+
 	// Hello World実装: すでに完了したOperationを返す
 	executeResp := &remoteexecution.ExecuteResponse{
 		Result: &remoteexecution.ActionResult{
-			ExitCode: 0,
-			StdoutRaw: []byte("Hello World from WaitExecution!"),
-			StderrRaw: []byte(""),
+			ExitCode:          0,
+			StdoutRaw:         []byte("Hello World from WaitExecution!"),
+			StderrRaw:         []byte(""),
+			ExecutionMetadata: waitExecutedActionMetadata, // ExecutedActionMetadataを追加
 		},
 		CachedResult: false,
 		Status: &grpcstatus.Status{
@@ -211,36 +265,37 @@ func (s *server) WaitExecution(req *remoteexecution.WaitExecutionRequest, stream
 		},
 		Message: "WaitExecution completed successfully",
 	}
-	
-	// WaitExecutionのメタデータを作成（ダミーのaction_digest）
+
+	// WaitExecutionのメタデータを作成（partial_execution_metadataも含む）
 	waitMetadata := &remoteexecution.ExecuteOperationMetadata{
 		Stage: remoteexecution.ExecutionStage_COMPLETED,
 		ActionDigest: &remoteexecution.Digest{
 			Hash:      "dummy-wait-execution-hash",
 			SizeBytes: 1,
 		},
+		PartialExecutionMetadata: waitExecutedActionMetadata, // 実行メタデータも含める
 	}
-	
+
 	operation := &longrunning.Operation{
 		Name: req.Name,
 		Done: true,
 	}
-	
+
 	// メタデータをOperationにセット
 	if metadataAny, err := anypb.New(waitMetadata); err == nil {
 		operation.Metadata = metadataAny
 	}
-	
+
 	if responseAny, err := anypb.New(executeResp); err == nil {
 		operation.Result = &longrunning.Operation_Response{
 			Response: responseAny,
 		}
 	}
-	
+
 	if err := stream.Send(operation); err != nil {
 		return err
 	}
-	
+
 	log.Printf("WaitExecution completed: %s", req.Name)
 	return nil
 }
@@ -256,12 +311,12 @@ func main() {
 
 	s := grpc.NewServer()
 	serverImpl := &server{}
-	
+
 	// 複数のサービスを登録
 	remoteexecution.RegisterCapabilitiesServer(s, serverImpl)
 	remoteexecution.RegisterContentAddressableStorageServer(s, serverImpl)
 	remoteexecution.RegisterExecutionServer(s, serverImpl)
-	
+
 	// gRPCリフレクションを有効にする（grpc_cliなどで使用可能）
 	reflection.Register(s)
 

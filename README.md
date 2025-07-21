@@ -2,6 +2,8 @@
 
 このプロジェクトは、Bazel Remote Execution APIを使用したgRPCサーバーのHello Worldデモです。
 
+**🎯 Buck2互換性**: 本実装は**Buck2クライアント**との互換性を重視し、`ExecutedActionMetadata`を含む包括的な実行メタデータを提供します。
+
 ## プロジェクト構成
 
 ```
@@ -190,10 +192,16 @@ pnpm format:check
 
 ### Execution Service ✅
 
-- `Execute` - アクションの実行（Hello World実装、**ExecuteOperationMetadata付き**）
-- `WaitExecution` - 実行完了の待機（Hello World実装、**ExecuteOperationMetadata付き**）
+- `Execute` - アクションの実行（Hello World実装、**ExecutedActionMetadata付き**）
+- `WaitExecution` - 実行完了の待機（Hello World実装、**ExecutedActionMetadata付き**）
 
-**重要**: ExecuteOperationMetadataの正しい実装により、`"The execution metadata are not defined"`エラーを回避しています。
+**🚀 新機能**:
+
+- **完全なExecutedActionMetadata実装** - 実行ライフサイクルの詳細なタイムスタンプ情報
+- **ExecuteOperationMetadata.partial_execution_metadata** - 進行状況の詳細メタデータ
+- **Buck2クライアント互換性** - 実際のBuck2クライアント動作確認済み
+
+**✅ 解決済みエラー**: `"The execution metadata are not defined"`エラーを完全解消
 
 ### 対応予定のサービス
 
