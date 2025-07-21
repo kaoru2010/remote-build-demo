@@ -9,7 +9,8 @@ remote-build-demo/
 ├── cmd/
 │   ├── server/       # gRPCサーバー
 │   ├── client/       # CLIクライアント（Capabilities）
-│   └── cas-test/     # CLIクライアント（ContentAddressableStorage）
+│   ├── cas-test/     # CLIクライアント（ContentAddressableStorage）
+│   └── exec-test/    # CLIクライアント（Execution）
 ├── docs/             # ドキュメント
 ├── remote-apis/      # Bazel Remote Execution API定義
 ├── bin/              # ビルド済みバイナリ
@@ -41,6 +42,7 @@ pnpm install
 go build -o bin/server ./cmd/server
 go build -o bin/client ./cmd/client
 go build -o bin/cas-test ./cmd/cas-test
+go build -o bin/exec-test ./cmd/exec-test
 ```
 
 ## 使用方法
@@ -57,7 +59,7 @@ go build -o bin/cas-test ./cmd/cas-test
 
 ```
 Remote execution gRPC server listening at [::]:50051
-Services: Capabilities, ContentAddressableStorage
+Services: Capabilities, ContentAddressableStorage, Execution
 ```
 
 ### 2. クライアントでのテスト
@@ -74,6 +76,21 @@ Services: Capabilities, ContentAddressableStorage
 ./bin/cas-test
 ```
 
+#### Executionサービスのテスト
+
+```bash
+./bin/exec-test
+```
+
+実行例（ExecuteOperationMetadata付き）：
+
+```
+Operation: operations/hello-world-1753100900, Done: true
+Metadata - Stage: COMPLETED, Action Hash: 1e231c2104f5b5a9d70a1d65dacfd74c08a2ec69c35e55adb744576e279f2e87
+Exit Code: 0
+Stdout: Hello World from Remote Execution!
+```
+
 #### grpcurlでのテスト
 
 `grpcurl`がインストールされている場合、コマンドラインから直接テストできます：
@@ -88,10 +105,10 @@ grpcurl -d '{"instance_name":"test", "blob_digests":[{"hash":"abc123","size_byte
   -plaintext '[::1]:50051' \
   build.bazel.remote.execution.v2.ContentAddressableStorage/FindMissingBlobs
 
-# ContentAddressableStorage - BatchUpdateBlobs
-grpcurl -d '{"instance_name":"test", "requests":[{"digest":{"hash":"abc123","size_bytes":5}, "data":"aGVsbG8="}]}' \
+# Execution - Execute
+grpcurl -d '{"instance_name":"test", "action_digest":{"hash":"abc123","size_bytes":10}}' \
   -plaintext '[::1]:50051' \
-  build.bazel.remote.execution.v2.ContentAddressableStorage/BatchUpdateBlobs
+  build.bazel.remote.execution.v2.Execution/Execute
 ```
 
 ### 実行例
@@ -100,9 +117,10 @@ grpcurl -d '{"instance_name":"test", "requests":[{"digest":{"hash":"abc123","siz
 
 ```
 Remote execution gRPC server listening at [::]:50051
-Services: Capabilities, ContentAddressableStorage
+Services: Capabilities, ContentAddressableStorage, Execution
 GetCapabilities called with instance_name: test
 FindMissingBlobs called with instance_name: test, blob count: 1
+Execute called with instance_name: test, action_digest: abc123
 ```
 
 #### クライアント側（./bin/client）：
@@ -155,6 +173,7 @@ pnpm format:check
 詳細なセットアップ手順については以下のドキュメントを参照してください：
 
 - **[pnpm セットアップガイド](docs/pnpm-setup.md)** - approve-buildsの使用方法とトラブルシューティング
+- **[ExecuteOperationMetadata ガイド](docs/execution-metadata.md)** - Execution APIの実装とトラブルシューティング
 
 ## 実装されているAPI
 
@@ -169,9 +188,15 @@ pnpm format:check
 - `BatchReadBlobs` - 複数blobの一括ダウンロード（Hello World実装では固定データを返す）
 - `GetTree` - ディレクトリツリーの取得（Hello World実装では「見つからない」と返す）
 
+### Execution Service ✅
+
+- `Execute` - アクションの実行（Hello World実装、**ExecuteOperationMetadata付き**）
+- `WaitExecution` - 実行完了の待機（Hello World実装、**ExecuteOperationMetadata付き**）
+
+**重要**: ExecuteOperationMetadataの正しい実装により、`"The execution metadata are not defined"`エラーを回避しています。
+
 ### 対応予定のサービス
 
-- **Execution Service**: アクションの実行
 - **ActionCache Service**: アクション結果のキャッシュ
 
 ## 開発環境
@@ -192,6 +217,7 @@ pnpm = "10.11.1"
 - `github.com/bazelbuild/remote-apis`: Bazel Remote Execution API定義
 - `google.golang.org/grpc`: gRPCライブラリ
 - `google.golang.org/protobuf`: Protocol Buffersライブラリ
+- `google.golang.org/genproto/googleapis/longrunning`: Long Running Operations
 
 ### Node.js Dependencies
 
