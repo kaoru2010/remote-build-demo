@@ -143,8 +143,44 @@ func (s *server) GetTree(req *remoteexecution.GetTreeRequest, stream remoteexecu
 // Execution サービスの実装
 
 func (s *server) Execute(req *remoteexecution.ExecuteRequest, stream remoteexecution.Execution_ExecuteServer) error {
-	log.Printf("Execute called with instance_name: %s, action_digest: %s",
-		req.InstanceName, req.ActionDigest.Hash)
+	log.Printf("🚀 Execute called - starting detailed analysis")
+
+	// ExecuteRequestの詳細な内容をdump
+	log.Printf("📋 ExecuteRequest Details:")
+	log.Printf("  InstanceName: '%s'", req.InstanceName)
+	log.Printf("  SkipCacheLookup: %t", req.SkipCacheLookup)
+
+	if req.ActionDigest != nil {
+		log.Printf("  ActionDigest:")
+		log.Printf("    Hash: %s", req.ActionDigest.Hash)
+		log.Printf("    SizeBytes: %d", req.ActionDigest.SizeBytes)
+	} else {
+		log.Printf("  ActionDigest: nil")
+	}
+
+	if req.ExecutionPolicy != nil {
+		log.Printf("  ExecutionPolicy:")
+		log.Printf("    Priority: %d", req.ExecutionPolicy.Priority)
+	} else {
+		log.Printf("  ExecutionPolicy: nil")
+	}
+
+	if req.ResultsCachePolicy != nil {
+		log.Printf("  ResultsCachePolicy:")
+		log.Printf("    Priority: %d", req.ResultsCachePolicy.Priority)
+	} else {
+		log.Printf("  ResultsCachePolicy: nil")
+	}
+
+	// TODO: 本来はここでCASからActionを取得する
+	log.Printf("📝 Next steps (not implemented yet):")
+	log.Printf("  1. Fetch Action from CAS using action_digest: %s", req.ActionDigest.Hash)
+	log.Printf("  2. Parse Action to get command_digest and input_root_digest")
+	log.Printf("  3. Fetch Command from CAS using command_digest")
+	log.Printf("  4. Fetch input files from CAS using input_root_digest")
+	log.Printf("  5. Execute command in sandbox environment")
+	log.Printf("  6. Upload output files to CAS")
+	log.Printf("  7. Return ActionResult with output digests")
 
 	// Hello World実装: 簡単な成功レスポンスを返す
 	operationName := fmt.Sprintf("operations/hello-world-%d", time.Now().Unix())
