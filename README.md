@@ -9,6 +9,7 @@ remote-build-demo/
 ├── cmd/
 │   ├── server/       # gRPCサーバー
 │   └── client/       # CLIクライアント
+├── docs/             # ドキュメント
 ├── remote-apis/      # Bazel Remote Execution API定義
 ├── bin/              # ビルド済みバイナリ
 ├── go.mod            # Go modules設定
@@ -18,6 +19,8 @@ remote-build-demo/
 ## 前提条件
 
 - Go 1.24.2 (mise.tomlで設定済み)
+- Node.js 22.13.1 (mise.tomlで設定済み)
+- pnpm 10.11.1 (mise.tomlで設定済み)
 - mise ([mise-en-place](https://mise.jdx.dev/))
 
 mise環境でGoの設定：
@@ -31,6 +34,7 @@ mise install
 ```bash
 # 依存関係のダウンロード
 go mod tidy
+pnpm install
 
 # サーバーとクライアントをビルド
 go build -o bin/server ./cmd/server
@@ -92,6 +96,28 @@ Server Capabilities:
 Successfully connected to remote execution server!
 ```
 
+## 開発環境
+
+### コード品質管理
+
+このプロジェクトはPrettierとsimple-git-hooksでコード品質を自動管理しています：
+
+```bash
+# ファイルの整形
+pnpm format
+
+# 整形チェック（CI用）
+pnpm format:check
+```
+
+**pre-commitフック**: コミット前に自動で`pnpm format:check`を実行し、フォーマットエラーがある場合はコミットをブロックします。
+
+### セットアップ詳細
+
+詳細なセットアップ手順については以下のドキュメントを参照してください：
+
+- **[pnpm セットアップガイド](docs/pnpm-setup.md)** - approve-buildsの使用方法とトラブルシューティング
+
 ## 実装されているAPI
 
 現在実装されているのは **Capabilities Service** の `GetCapabilities` メソッドのみです。
@@ -105,15 +131,25 @@ Successfully connected to remote execution server!
 
 ## 開発環境
 
-このプロジェクトはmiseでGo 1.24.2を使用するように設定されています：
+このプロジェクトはmiseで以下のツールを管理しています：
 
 ```toml
 [tools]
 go = "1.24.2"
+node = "22.13.1"
+pnpm = "10.11.1"
 ```
 
 ## 依存関係
 
+### Go Dependencies
+
 - `github.com/bazelbuild/remote-apis`: Bazel Remote Execution API定義
 - `google.golang.org/grpc`: gRPCライブラリ
 - `google.golang.org/protobuf`: Protocol Buffersライブラリ
+
+### Node.js Dependencies
+
+- `prettier`: コードフォーマッター
+- `prettier-plugin-toml`: TOMLファイル対応
+- `simple-git-hooks`: Gitフック管理
