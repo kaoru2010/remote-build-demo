@@ -8,7 +8,8 @@
 remote-build-demo/
 ├── cmd/
 │   ├── server/       # gRPCサーバー
-│   └── client/       # CLIクライアント
+│   ├── client/       # CLIクライアント（Capabilities）
+│   └── cas-test/     # CLIクライアント（ContentAddressableStorage）
 ├── docs/             # ドキュメント
 ├── remote-apis/      # Bazel Remote Execution API定義
 ├── bin/              # ビルド済みバイナリ
@@ -39,6 +40,7 @@ pnpm install
 # サーバーとクライアントをビルド
 go build -o bin/server ./cmd/server
 go build -o bin/client ./cmd/client
+go build -o bin/cas-test ./cmd/cas-test
 ```
 
 ## 使用方法
@@ -55,32 +57,55 @@ go build -o bin/client ./cmd/client
 
 ```
 Remote execution gRPC server listening at [::]:50051
+Services: Capabilities, ContentAddressableStorage
 ```
 
 ### 2. クライアントでのテスト
 
-別のターミナルでクライアントを実行：
+#### Capabilitiesサービスのテスト
 
 ```bash
 ./bin/client
 ```
 
-オプション指定：
+#### ContentAddressableStorageサービスのテスト
 
 ```bash
-./bin/client -server localhost:50051 -instance my-instance
+./bin/cas-test
+```
+
+#### grpcurlでのテスト
+
+`grpcurl`がインストールされている場合、コマンドラインから直接テストできます：
+
+```bash
+# Capabilitiesサービス
+grpcurl -d '{"instance_name":"test"}' -plaintext '[::1]:50051' \
+  build.bazel.remote.execution.v2.Capabilities/GetCapabilities
+
+# ContentAddressableStorage - FindMissingBlobs
+grpcurl -d '{"instance_name":"test", "blob_digests":[{"hash":"abc123","size_bytes":10}]}' \
+  -plaintext '[::1]:50051' \
+  build.bazel.remote.execution.v2.ContentAddressableStorage/FindMissingBlobs
+
+# ContentAddressableStorage - BatchUpdateBlobs
+grpcurl -d '{"instance_name":"test", "requests":[{"digest":{"hash":"abc123","size_bytes":5}, "data":"aGVsbG8="}]}' \
+  -plaintext '[::1]:50051' \
+  build.bazel.remote.execution.v2.ContentAddressableStorage/BatchUpdateBlobs
 ```
 
 ### 実行例
 
-サーバー側：
+#### サーバー側：
 
 ```
 Remote execution gRPC server listening at [::]:50051
-GetCapabilities called with instance_name:
+Services: Capabilities, ContentAddressableStorage
+GetCapabilities called with instance_name: test
+FindMissingBlobs called with instance_name: test, blob count: 1
 ```
 
-クライアント側：
+#### クライアント側（./bin/client）：
 
 ```
 Calling GetCapabilities with instance_name:
@@ -94,6 +119,19 @@ Server Capabilities:
     Digest Function: SHA256
     Execution Enabled: true
 Successfully connected to remote execution server!
+```
+
+#### grpcurl結果例：
+
+```json
+{
+  "missingBlobDigests": [
+    {
+      "hash": "abc123",
+      "sizeBytes": "10"
+    }
+  ]
+}
 ```
 
 ## 開発環境
@@ -110,7 +148,7 @@ pnpm format
 pnpm format:check
 ```
 
-**pre-commitフック**: コミット前に自動で`pnpm format:check`を実行し、フォーマットエラーがある場合はコミットをブロックします。
+**pre-commitフック**: コミット前に自動で`pnpm lint:all`を実行し、フォーマットエラーがある場合はコミットをブロックします。
 
 ### セットアップ詳細
 
@@ -120,13 +158,20 @@ pnpm format:check
 
 ## 実装されているAPI
 
-現在実装されているのは **Capabilities Service** の `GetCapabilities` メソッドのみです。
-これはサーバーの能力（対応するダイジェスト関数、キャッシュサイズ上限など）を返すシンプルなAPIです。
+### Capabilities Service ✅
+
+- `GetCapabilities` - サーバーの能力（対応するダイジェスト関数、キャッシュサイズ上限など）を返す
+
+### ContentAddressableStorage Service ✅
+
+- `FindMissingBlobs` - 指定されたblobが存在するかチェック（Hello World実装では全て「見つからない」と返す）
+- `BatchUpdateBlobs` - 複数blobの一括アップロード（Hello World実装では全て「成功」と返す）
+- `BatchReadBlobs` - 複数blobの一括ダウンロード（Hello World実装では固定データを返す）
+- `GetTree` - ディレクトリツリーの取得（Hello World実装では「見つからない」と返す）
 
 ### 対応予定のサービス
 
 - **Execution Service**: アクションの実行
-- **ContentAddressableStorage Service**: コンテンツの保存・取得
 - **ActionCache Service**: アクション結果のキャッシュ
 
 ## 開発環境
