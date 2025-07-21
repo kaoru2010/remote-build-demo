@@ -63,4 +63,4 @@ func main() {
 	}
 
 	fmt.Println("Successfully connected to remote execution server!")
-} 
+}

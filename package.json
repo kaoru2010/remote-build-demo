@@ -7,9 +7,9 @@
     "test": "echo \"Error: no test specified\" && exit 1",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "go:format": "goimports -w ./cmd && go fmt ./...",
+    "go:format": "goimports -w . && go fmt ./...",
     "go:lint": "go vet ./...",
-    "go:check": "goimports -l ./cmd && go vet ./...",
+    "go:check": "find . -name '*.go' ! -name '*.pb.go' ! -path './remote-apis/*' | xargs goimports -l && go vet ./...",
     "lint:all": "pnpm go:check && pnpm format:check",
     "format:all": "pnpm go:format && pnpm format",
     "prepare": "simple-git-hooks"

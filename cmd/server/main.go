@@ -9,7 +9,7 @@ import (
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/reflection"
-	
+
 	remoteexecution "github.com/bazelbuild/remote-apis/build/bazel/remote/execution/v2"
 	"github.com/bazelbuild/remote-apis/build/bazel/semver"
 )
@@ -21,7 +21,7 @@ type server struct {
 
 func (s *server) GetCapabilities(ctx context.Context, req *remoteexecution.GetCapabilitiesRequest) (*remoteexecution.ServerCapabilities, error) {
 	log.Printf("GetCapabilities called with instance_name: %s", req.InstanceName)
-	
+
 	// Hello World的なレスポンスを返す
 	capabilities := &remoteexecution.ServerCapabilities{
 		CacheCapabilities: &remoteexecution.CacheCapabilities{
@@ -39,7 +39,7 @@ func (s *server) GetCapabilities(ctx context.Context, req *remoteexecution.GetCa
 					},
 				},
 			},
-			MaxBatchTotalSizeBytes:      1024 * 1024,  // 1MB
+			MaxBatchTotalSizeBytes:      1024 * 1024, // 1MB
 			SymlinkAbsolutePathStrategy: remoteexecution.SymlinkAbsolutePathStrategy_ALLOWED,
 		},
 		ExecutionCapabilities: &remoteexecution.ExecutionCapabilities{
@@ -70,7 +70,7 @@ func (s *server) GetCapabilities(ctx context.Context, req *remoteexecution.GetCa
 			Patch: 0,
 		},
 	}
-	
+
 	return capabilities, nil
 }
 
@@ -85,7 +85,7 @@ func main() {
 
 	s := grpc.NewServer()
 	remoteexecution.RegisterCapabilitiesServer(s, &server{})
-	
+
 	// gRPCリフレクションを有効にする（grpc_cliなどで使用可能）
 	reflection.Register(s)
 
