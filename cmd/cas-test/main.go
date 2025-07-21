@@ -31,7 +31,7 @@ func main() {
 	// テストデータ
 	testData := []byte("Hello, Remote Execution!")
 	hash := sha256.Sum256(testData)
-	
+
 	digest := &remoteexecution.Digest{
 		Hash:      fmt.Sprintf("%x", hash),
 		SizeBytes: int64(len(testData)),
@@ -87,9 +87,9 @@ func main() {
 	}
 	fmt.Printf("Read responses: %d\n", len(readResp.Responses))
 	for i, resp := range readResp.Responses {
-		fmt.Printf("  Response %d: status code %d, data: %s\n", 
+		fmt.Printf("  Response %d: status code %d, data: %s\n",
 			i, resp.Status.Code, string(resp.Data))
 	}
 
 	fmt.Println("\n✅ ContentAddressableStorage service is working!")
-} 
+}

@@ -32,7 +32,7 @@ func main() {
 	// テスト用のAction digestを作成（実際のActionではないがHello World実装なので問題なし）
 	testAction := "test-action-content"
 	hash := sha256.Sum256([]byte(testAction))
-	
+
 	actionDigest := &remoteexecution.Digest{
 		Hash:      fmt.Sprintf("%x", hash),
 		SizeBytes: int64(len(testAction)),
@@ -43,8 +43,8 @@ func main() {
 	// 1. Execute をテスト
 	fmt.Println("\n=== Testing Execute ===")
 	executeReq := &remoteexecution.ExecuteRequest{
-		InstanceName:  "",
-		ActionDigest:  actionDigest,
+		InstanceName:    "",
+		ActionDigest:    actionDigest,
 		SkipCacheLookup: false,
 	}
 
@@ -64,16 +64,16 @@ func main() {
 		}
 
 		fmt.Printf("Operation: %s, Done: %t\n", operation.Name, operation.Done)
-		
+
 		// メタデータの表示
 		if metadata := operation.GetMetadata(); metadata != nil {
 			var execMetadata remoteexecution.ExecuteOperationMetadata
 			if err := metadata.UnmarshalTo(&execMetadata); err == nil {
-				fmt.Printf("Metadata - Stage: %v, Action Hash: %s\n", 
+				fmt.Printf("Metadata - Stage: %v, Action Hash: %s\n",
 					execMetadata.Stage, execMetadata.ActionDigest.Hash)
 			}
 		}
-		
+
 		if operation.Done {
 			// レスポンスの詳細を表示
 			if response := operation.GetResponse(); response != nil {
@@ -113,16 +113,16 @@ func main() {
 		}
 
 		fmt.Printf("Wait Operation: %s, Done: %t\n", operation.Name, operation.Done)
-		
+
 		// Wait Executionのメタデータ表示
 		if metadata := operation.GetMetadata(); metadata != nil {
 			var execMetadata remoteexecution.ExecuteOperationMetadata
 			if err := metadata.UnmarshalTo(&execMetadata); err == nil {
-				fmt.Printf("Wait Metadata - Stage: %v, Action Hash: %s\n", 
+				fmt.Printf("Wait Metadata - Stage: %v, Action Hash: %s\n",
 					execMetadata.Stage, execMetadata.ActionDigest.Hash)
 			}
 		}
-		
+
 		if operation.Done {
 			if response := operation.GetResponse(); response != nil {
 				var executeResp remoteexecution.ExecuteResponse
@@ -137,4 +137,4 @@ func main() {
 	}
 
 	fmt.Println("\n✅ Execution service is working!")
-} 
+}
