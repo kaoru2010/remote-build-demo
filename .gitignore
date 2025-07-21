@@ -51,4 +51,8 @@ Thumbs.db
 
 # Temporary files
 *.tmp
-*.temp 
+*.temp
+
+# submodule
+/buck2_demo_root
+/remote-apis
