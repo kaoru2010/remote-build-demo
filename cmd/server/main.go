@@ -14,6 +14,7 @@ import (
 	"github.com/bazelbuild/remote-apis/build/bazel/semver"
 )
 
+// Server implements the remote execution capabilities service
 type server struct {
 	remoteexecution.UnimplementedCapabilitiesServer
 }
@@ -92,4 +93,4 @@ func main() {
 	if err := s.Serve(lis); err != nil {
 		log.Fatalf("failed to serve: %v", err)
 	}
-} 
+}
