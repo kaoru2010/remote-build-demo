@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"flag"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"os"
@@ -209,6 +210,328 @@ func (c *CASStore) GetAction(digest *remoteexecution.Digest) (*remoteexecution.A
 	return action, nil
 }
 
+// Directory/File processing functions
+
+// GetDirectory retrieves and parses a Directory from CAS
+func (c *CASStore) GetDirectory(digest *remoteexecution.Digest) (*remoteexecution.Directory, error) {
+	data, err := c.ReadBlob(digest)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read directory blob: %v", err)
+	}
+
+	directory := &remoteexecution.Directory{}
+	if err := proto.Unmarshal(data, directory); err != nil {
+		return nil, fmt.Errorf("failed to unmarshal directory: %v", err)
+	}
+
+	log.Printf("📁 Retrieved directory: %d files, %d dirs, %d symlinks (from %s)",
+		len(directory.Files), len(directory.Directories), len(directory.Symlinks), digest.Hash[:8])
+	return directory, nil
+}
+
+// StoreDirectory creates a Directory protobuf message and stores it in CAS
+func (c *CASStore) StoreDirectory(directory *remoteexecution.Directory) (*remoteexecution.Digest, error) {
+	// Serialize directory
+	data, err := proto.Marshal(directory)
+	if err != nil {
+		return nil, fmt.Errorf("failed to marshal directory: %v", err)
+	}
+
+	// Store in CAS
+	digest, err := c.StoreBlob(data)
+	if err != nil {
+		return nil, fmt.Errorf("failed to store directory: %v", err)
+	}
+
+	log.Printf("📁 Stored directory: %d files, %d dirs, %d symlinks -> %s",
+		len(directory.Files), len(directory.Directories), len(directory.Symlinks), digest.Hash[:8])
+	return digest, nil
+}
+
+// ExpandDirectory recursively expands a directory structure from CAS to filesystem
+func (c *CASStore) ExpandDirectory(digest *remoteexecution.Digest, targetPath string) error {
+	log.Printf("📂 Expanding directory %s to %s", digest.Hash[:8], targetPath)
+
+	// Create target directory
+	if err := os.MkdirAll(targetPath, 0755); err != nil {
+		return fmt.Errorf("failed to create directory %s: %v", targetPath, err)
+	}
+
+	// Get directory from CAS
+	directory, err := c.GetDirectory(digest)
+	if err != nil {
+		return fmt.Errorf("failed to get directory: %v", err)
+	}
+
+	// Expand files
+	for _, fileNode := range directory.Files {
+		filePath := filepath.Join(targetPath, fileNode.Name)
+		if err := c.expandFile(fileNode, filePath); err != nil {
+			return fmt.Errorf("failed to expand file %s: %v", fileNode.Name, err)
+		}
+	}
+
+	// Expand subdirectories
+	for _, dirNode := range directory.Directories {
+		subDirPath := filepath.Join(targetPath, dirNode.Name)
+		if err := c.ExpandDirectory(dirNode.Digest, subDirPath); err != nil {
+			return fmt.Errorf("failed to expand subdirectory %s: %v", dirNode.Name, err)
+		}
+	}
+
+	// Expand symlinks
+	for _, symlinkNode := range directory.Symlinks {
+		symlinkPath := filepath.Join(targetPath, symlinkNode.Name)
+		if err := c.expandSymlink(symlinkNode, symlinkPath); err != nil {
+			return fmt.Errorf("failed to expand symlink %s: %v", symlinkNode.Name, err)
+		}
+	}
+
+	log.Printf("✅ Expanded directory %s successfully", digest.Hash[:8])
+	return nil
+}
+
+// expandFile expands a single file from CAS to filesystem
+func (c *CASStore) expandFile(fileNode *remoteexecution.FileNode, targetPath string) error {
+	log.Printf("📄 Expanding file %s (digest: %s, executable: %t)",
+		fileNode.Name, fileNode.Digest.Hash[:8], fileNode.IsExecutable)
+
+	// Read file data from CAS
+	data, err := c.ReadBlob(fileNode.Digest)
+	if err != nil {
+		return fmt.Errorf("failed to read file blob: %v", err)
+	}
+
+	// Create parent directory if needed
+	if err := os.MkdirAll(filepath.Dir(targetPath), 0755); err != nil {
+		return fmt.Errorf("failed to create parent directory: %v", err)
+	}
+
+	// Write file
+	mode := os.FileMode(0644)
+	if fileNode.IsExecutable {
+		mode = 0755
+	}
+
+	if err := os.WriteFile(targetPath, data, mode); err != nil {
+		return fmt.Errorf("failed to write file: %v", err)
+	}
+
+	log.Printf("✅ Expanded file %s (%d bytes, mode: %o)", fileNode.Name, len(data), mode)
+	return nil
+}
+
+// expandSymlink expands a single symlink to filesystem
+func (c *CASStore) expandSymlink(symlinkNode *remoteexecution.SymlinkNode, targetPath string) error {
+	log.Printf("🔗 Expanding symlink %s -> %s", symlinkNode.Name, symlinkNode.Target)
+
+	// Create parent directory if needed
+	if err := os.MkdirAll(filepath.Dir(targetPath), 0755); err != nil {
+		return fmt.Errorf("failed to create parent directory: %v", err)
+	}
+
+	// Create symlink
+	if err := os.Symlink(symlinkNode.Target, targetPath); err != nil {
+		return fmt.Errorf("failed to create symlink: %v", err)
+	}
+
+	log.Printf("✅ Expanded symlink %s", symlinkNode.Name)
+	return nil
+}
+
+// CollectOutputs collects output files and directories from filesystem and stores them in CAS
+func (c *CASStore) CollectOutputs(workDir string, outputFiles []string, outputDirs []string) (
+	[]*remoteexecution.OutputFile, []*remoteexecution.OutputDirectory, error) {
+
+	var outputFileResults []*remoteexecution.OutputFile
+	var outputDirResults []*remoteexecution.OutputDirectory
+
+	// Collect output files
+	for _, outputPath := range outputFiles {
+		fullPath := filepath.Join(workDir, outputPath)
+		if _, err := os.Stat(fullPath); os.IsNotExist(err) {
+			log.Printf("⚠️  Output file not found: %s", outputPath)
+			continue
+		}
+
+		outputFile, err := c.collectOutputFile(fullPath, outputPath)
+		if err != nil {
+			return nil, nil, fmt.Errorf("failed to collect output file %s: %v", outputPath, err)
+		}
+		outputFileResults = append(outputFileResults, outputFile)
+	}
+
+	// Collect output directories
+	for _, outputPath := range outputDirs {
+		fullPath := filepath.Join(workDir, outputPath)
+		if _, err := os.Stat(fullPath); os.IsNotExist(err) {
+			log.Printf("⚠️  Output directory not found: %s", outputPath)
+			continue
+		}
+
+		outputDir, err := c.collectOutputDirectory(fullPath, outputPath)
+		if err != nil {
+			return nil, nil, fmt.Errorf("failed to collect output directory %s: %v", outputPath, err)
+		}
+		outputDirResults = append(outputDirResults, outputDir)
+	}
+
+	log.Printf("📦 Collected %d output files and %d output directories",
+		len(outputFileResults), len(outputDirResults))
+	return outputFileResults, outputDirResults, nil
+}
+
+// collectOutputFile collects a single output file and stores it in CAS
+func (c *CASStore) collectOutputFile(fullPath, relativePath string) (*remoteexecution.OutputFile, error) {
+	data, err := os.ReadFile(fullPath)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read output file: %v", err)
+	}
+
+	// Store file content in CAS
+	digest, err := c.StoreBlob(data)
+	if err != nil {
+		return nil, fmt.Errorf("failed to store output file: %v", err)
+	}
+
+	// Get file info
+	info, err := os.Stat(fullPath)
+	if err != nil {
+		return nil, fmt.Errorf("failed to stat output file: %v", err)
+	}
+
+	outputFile := &remoteexecution.OutputFile{
+		Path:         relativePath,
+		Digest:       digest,
+		IsExecutable: info.Mode()&0111 != 0,
+	}
+
+	log.Printf("📄 Collected output file: %s (digest: %s, executable: %t)",
+		relativePath, digest.Hash[:8], outputFile.IsExecutable)
+	return outputFile, nil
+}
+
+// collectOutputDirectory collects a directory tree and stores it in CAS
+func (c *CASStore) collectOutputDirectory(fullPath, relativePath string) (*remoteexecution.OutputDirectory, error) {
+	// Build directory tree
+	directory, err := c.buildDirectoryTree(fullPath)
+	if err != nil {
+		return nil, fmt.Errorf("failed to build directory tree: %v", err)
+	}
+
+	// Store directory in CAS
+	treeDigest, err := c.StoreDirectory(directory)
+	if err != nil {
+		return nil, fmt.Errorf("failed to store directory tree: %v", err)
+	}
+
+	outputDir := &remoteexecution.OutputDirectory{
+		Path:       relativePath,
+		TreeDigest: treeDigest,
+	}
+
+	log.Printf("📁 Collected output directory: %s (tree digest: %s)",
+		relativePath, treeDigest.Hash[:8])
+	return outputDir, nil
+}
+
+// buildDirectoryTree recursively builds a Directory structure from filesystem
+func (c *CASStore) buildDirectoryTree(dirPath string) (*remoteexecution.Directory, error) {
+	entries, err := os.ReadDir(dirPath)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read directory: %v", err)
+	}
+
+	directory := &remoteexecution.Directory{}
+
+	for _, entry := range entries {
+		entryPath := filepath.Join(dirPath, entry.Name())
+
+		if entry.IsDir() {
+			// Handle subdirectory
+			subDir, err := c.buildDirectoryTree(entryPath)
+			if err != nil {
+				return nil, fmt.Errorf("failed to build subdirectory %s: %v", entry.Name(), err)
+			}
+
+			subDirDigest, err := c.StoreDirectory(subDir)
+			if err != nil {
+				return nil, fmt.Errorf("failed to store subdirectory %s: %v", entry.Name(), err)
+			}
+
+			directory.Directories = append(directory.Directories, &remoteexecution.DirectoryNode{
+				Name:   entry.Name(),
+				Digest: subDirDigest,
+			})
+
+		} else if entry.Type()&os.ModeSymlink != 0 {
+			// Handle symlink
+			target, err := os.Readlink(entryPath)
+			if err != nil {
+				return nil, fmt.Errorf("failed to read symlink %s: %v", entry.Name(), err)
+			}
+
+			directory.Symlinks = append(directory.Symlinks, &remoteexecution.SymlinkNode{
+				Name:   entry.Name(),
+				Target: target,
+			})
+
+		} else {
+			// Handle regular file
+			data, err := os.ReadFile(entryPath)
+			if err != nil {
+				return nil, fmt.Errorf("failed to read file %s: %v", entry.Name(), err)
+			}
+
+			digest, err := c.StoreBlob(data)
+			if err != nil {
+				return nil, fmt.Errorf("failed to store file %s: %v", entry.Name(), err)
+			}
+
+			info, err := entry.Info()
+			if err != nil {
+				return nil, fmt.Errorf("failed to get file info %s: %v", entry.Name(), err)
+			}
+
+			directory.Files = append(directory.Files, &remoteexecution.FileNode{
+				Name:         entry.Name(),
+				Digest:       digest,
+				IsExecutable: info.Mode()&0111 != 0,
+			})
+		}
+	}
+
+	return directory, nil
+}
+
+// prepareWorkingDirectory creates a working directory and expands input files
+func (s *server) prepareWorkingDirectory(action *remoteexecution.Action) (string, error) {
+	// Create unique working directory
+	workDir, err := os.MkdirTemp("", "remote-exec-work-")
+	if err != nil {
+		return "", fmt.Errorf("failed to create working directory: %v", err)
+	}
+
+	log.Printf("📂 Created working directory: %s", workDir)
+
+	// Expand input root directory if specified
+	if action.InputRootDigest != nil && action.InputRootDigest.Hash != "" {
+		log.Printf("📦 Expanding input root digest: %s", action.InputRootDigest.Hash[:8])
+
+		if err := s.casStore.ExpandDirectory(action.InputRootDigest, workDir); err != nil {
+			// Clean up on failure
+			os.RemoveAll(workDir)
+			return "", fmt.Errorf("failed to expand input root: %v", err)
+		}
+
+		log.Printf("✅ Input files expanded to working directory")
+	} else {
+		log.Printf("⚠️  No input root digest specified, using empty working directory")
+	}
+
+	return workDir, nil
+}
+
 // Server implements the remote execution services
 type server struct {
 	remoteexecution.UnimplementedCapabilitiesServer
@@ -220,7 +543,7 @@ type server struct {
 func (s *server) GetCapabilities(ctx context.Context, req *remoteexecution.GetCapabilitiesRequest) (*remoteexecution.ServerCapabilities, error) {
 	log.Printf("GetCapabilities called with instance_name: %s", req.InstanceName)
 
-	// Hello World的なレスポンスを返す
+	// Hello Worldのなレスポンスを返す
 	capabilities := &remoteexecution.ServerCapabilities{
 		CacheCapabilities: &remoteexecution.CacheCapabilities{
 			DigestFunctions: []remoteexecution.DigestFunction_Value{
@@ -378,15 +701,148 @@ func (s *server) GetTree(req *remoteexecution.GetTreeRequest, stream remoteexecu
 
 // Execution サービスの実装
 
-// executeInDockerNix executes a command in Docker + Nix environment
-func executeInDockerNix(command []string, envVars map[string]string) (stdout []byte, stderr []byte, exitCode int, err error) {
+// copyDirectory recursively copies a directory from src to dst
+func copyDirectory(src, dst string) error {
+	// Create destination directory
+	if err := os.MkdirAll(dst, 0755); err != nil {
+		return fmt.Errorf("failed to create destination directory: %v", err)
+	}
+
+	// Read source directory
+	entries, err := os.ReadDir(src)
+	if err != nil {
+		return fmt.Errorf("failed to read source directory: %v", err)
+	}
+
+	for _, entry := range entries {
+		srcPath := filepath.Join(src, entry.Name())
+		dstPath := filepath.Join(dst, entry.Name())
+
+		if entry.IsDir() {
+			// Recursively copy subdirectory
+			if err := copyDirectory(srcPath, dstPath); err != nil {
+				return fmt.Errorf("failed to copy subdirectory %s: %v", entry.Name(), err)
+			}
+		} else if entry.Type()&os.ModeSymlink != 0 {
+			// Copy symlink
+			linkTarget, err := os.Readlink(srcPath)
+			if err != nil {
+				return fmt.Errorf("failed to read symlink %s: %v", entry.Name(), err)
+			}
+			if err := os.Symlink(linkTarget, dstPath); err != nil {
+				return fmt.Errorf("failed to create symlink %s: %v", entry.Name(), err)
+			}
+		} else {
+			// Copy regular file
+			if err := copyFile(srcPath, dstPath); err != nil {
+				return fmt.Errorf("failed to copy file %s: %v", entry.Name(), err)
+			}
+		}
+	}
+
+	return nil
+}
+
+// copyFile copies a single file from src to dst, preserving permissions
+func copyFile(src, dst string) error {
+	// Open source file
+	srcFile, err := os.Open(src)
+	if err != nil {
+		return fmt.Errorf("failed to open source file: %v", err)
+	}
+	defer srcFile.Close()
+
+	// Get source file info
+	srcInfo, err := srcFile.Stat()
+	if err != nil {
+		return fmt.Errorf("failed to stat source file: %v", err)
+	}
+
+	// Create destination file
+	dstFile, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, srcInfo.Mode())
+	if err != nil {
+		return fmt.Errorf("failed to create destination file: %v", err)
+	}
+	defer dstFile.Close()
+
+	// Copy file content
+	if _, err := io.Copy(dstFile, srcFile); err != nil {
+		return fmt.Errorf("failed to copy file content: %v", err)
+	}
+
+	return nil
+}
+
+// findProjectRoot finds the project root directory by looking for go.mod file
+func findProjectRoot() (string, error) {
+	// 現在の実行可能ファイルのディレクトリから開始
+	execPath, err := os.Executable()
+	if err != nil {
+		return "", fmt.Errorf("failed to get executable path: %v", err)
+	}
+
+	currentDir := filepath.Dir(execPath)
+
+	// 上位ディレクトリを順次検索してgo.modファイルを探す
+	for {
+		goModPath := filepath.Join(currentDir, "go.mod")
+		if _, err := os.Stat(goModPath); err == nil {
+			log.Printf("📍 Found project root: %s", currentDir)
+			return currentDir, nil
+		}
+
+		parentDir := filepath.Dir(currentDir)
+		if parentDir == currentDir {
+			// ルートディレクトリに到達した
+			break
+		}
+		currentDir = parentDir
+	}
+
+	// go.modが見つからない場合は、ワーキングディレクトリから検索
+	workingDir, err := os.Getwd()
+	if err != nil {
+		return "", fmt.Errorf("failed to get working directory: %v", err)
+	}
+
+	currentDir = workingDir
+	for {
+		goModPath := filepath.Join(currentDir, "go.mod")
+		if _, err := os.Stat(goModPath); err == nil {
+			log.Printf("📍 Found project root: %s", currentDir)
+			return currentDir, nil
+		}
+
+		parentDir := filepath.Dir(currentDir)
+		if parentDir == currentDir {
+			break
+		}
+		currentDir = parentDir
+	}
+
+	return "", fmt.Errorf("could not find go.mod file in any parent directory")
+}
+
+// executeInDockerNix executes a command in Docker + Nix environment with working directory
+func executeInDockerNix(command []string, envVars map[string]string, workDir string) (stdout []byte, stderr []byte, exitCode int, err error) {
 	log.Printf("🐳 Executing in Docker + Nix: %v", command)
 	if len(envVars) > 0 {
 		log.Printf("🌍 With environment: %v", envVars)
 	}
+	if workDir != "" {
+		log.Printf("📂 Working directory: %s", workDir)
+	}
 
-	// nix_root ディレクトリの存在確認
-	nixRootPath := "nix_root"
+	// プロジェクトルートを取得（go.modファイルを基準に検索）
+	projectRoot, err := findProjectRoot()
+	if err != nil {
+		return nil, nil, 1, fmt.Errorf("failed to find project root: %v", err)
+	}
+
+	// nix_root ディレクトリの絶対パス
+	nixRootPath := filepath.Join(projectRoot, "nix_root")
+	log.Printf("📁 Using nix_root path: %s", nixRootPath)
+
 	if _, err := os.Stat(nixRootPath); os.IsNotExist(err) {
 		return nil, nil, 1, fmt.Errorf("nix_root directory not found: %s", nixRootPath)
 	}
@@ -414,11 +870,29 @@ func executeInDockerNix(command []string, envVars map[string]string) (stdout []b
 	fullScript := strings.Join(scriptParts, "; ")
 	log.Printf("📜 Full script: %s", fullScript)
 
+	// ワーキングディレクトリをnix_root内にコピー
+	var workspaceDir string
+	if workDir != "" {
+		workspaceDir = filepath.Join(nixRootPath, "workspace")
+
+		// 既存のworkspaceディレクトリをクリーンアップ
+		if err := os.RemoveAll(workspaceDir); err != nil {
+			log.Printf("⚠️  Failed to clean workspace: %v", err)
+		}
+
+		// ワーキングディレクトリの内容をworkspaceにコピー
+		if err := copyDirectory(workDir, workspaceDir); err != nil {
+			return nil, nil, 1, fmt.Errorf("failed to copy working directory: %v", err)
+		}
+		log.Printf("📂 Copied working directory to: %s", workspaceDir)
+
+		// コマンドをworkspaceディレクトリで実行するように変更
+		fullScript = fmt.Sprintf("cd workspace && %s", fullScript)
+	}
+
 	// Docker Compose コマンドを構築
-	dockerCmd := exec.Command(
-		"docker", "compose", "run", "--rm", "nix-shell",
-		"nix", "develop", "--command", "bash", "-c", fullScript,
-	)
+	dockerArgs := []string{"compose", "run", "--rm", "nix-shell", "nix", "develop", "--command", "bash", "-c", fullScript}
+	dockerCmd := exec.Command("docker", dockerArgs...)
 
 	// nix_root ディレクトリで実行
 	dockerCmd.Dir = nixRootPath
@@ -434,6 +908,15 @@ func executeInDockerNix(command []string, envVars map[string]string) (stdout []b
 
 	if err != nil {
 		log.Printf("❌ Command failed: %v", err)
+		// 失敗した場合でも結果をコピーバック
+		if workDir != "" && workspaceDir != "" {
+			if copyErr := copyDirectory(workspaceDir, workDir); copyErr != nil {
+				log.Printf("⚠️  Failed to copy back results: %v", copyErr)
+			} else {
+				log.Printf("📂 Copied back results to working directory")
+			}
+		}
+
 		if exitError, ok := err.(*exec.ExitError); ok {
 			return nil, output, exitError.ExitCode(), nil
 		}
@@ -441,6 +924,16 @@ func executeInDockerNix(command []string, envVars map[string]string) (stdout []b
 	}
 
 	log.Printf("✅ Command succeeded")
+
+	// 成功した場合は結果をワーキングディレクトリにコピーバック
+	if workDir != "" && workspaceDir != "" {
+		if err := copyDirectory(workspaceDir, workDir); err != nil {
+			log.Printf("⚠️  Failed to copy back results: %v", err)
+		} else {
+			log.Printf("📂 Copied back results to working directory")
+		}
+	}
+
 	return output, nil, 0, nil
 }
 
@@ -463,10 +956,13 @@ func (s *server) Execute(req *remoteexecution.ExecuteRequest, stream remoteexecu
 	// CAS から Action と Command を取得
 	var command []string
 	var envVars map[string]string = make(map[string]string)
+	var action *remoteexecution.Action
+	var workDir string
 
 	if req.ActionDigest != nil && req.ActionDigest.Hash != "" {
 		// CAS から Action を取得
-		action, err := s.casStore.GetAction(req.ActionDigest)
+		var err error
+		action, err = s.casStore.GetAction(req.ActionDigest)
 		if err != nil {
 			log.Printf("❌ Failed to get action: %v", err)
 			// フォールバック: ハッシュをコマンドとして解釈（下位互換性）
@@ -489,6 +985,13 @@ func (s *server) Execute(req *remoteexecution.ExecuteRequest, stream remoteexecu
 			if len(envVars) > 0 {
 				log.Printf("🌍 Environment variables: %v", envVars)
 			}
+
+			// ワーキングディレクトリを準備してInput Root Digestを展開
+			workDir, err = s.prepareWorkingDirectory(action)
+			if err != nil {
+				return status.Errorf(codes.Internal, "failed to prepare working directory: %v", err)
+			}
+			log.Printf("📂 Working directory prepared: %s", workDir)
 		}
 	} else {
 		// デフォルトコマンド
@@ -505,11 +1008,10 @@ func (s *server) Execute(req *remoteexecution.ExecuteRequest, stream remoteexecu
 	executionStart := now
 
 	// Docker + Nix環境でコマンド実行
-	stdout, stderr, exitCode, err := executeInDockerNix(command, envVars)
+	stdout, stderr, exitCode, err := executeInDockerNix(command, envVars, workDir)
 
 	executionEnd := time.Now()
 	outputUploadStart := executionEnd
-	workerEndTime := executionEnd
 
 	var executionError error
 	var statusCode codes.Code = codes.OK
@@ -521,6 +1023,39 @@ func (s *server) Execute(req *remoteexecution.ExecuteRequest, stream remoteexecu
 		statusMessage = fmt.Sprintf("Execution failed: %v", err)
 		executionError = err
 	}
+
+	// Output収集処理
+	var outputFiles []*remoteexecution.OutputFile
+	var outputDirectories []*remoteexecution.OutputDirectory
+
+	if workDir != "" && action != nil {
+		log.Printf("📦 Collecting outputs from working directory...")
+
+		// Commandから期待されるOutput pathsを取得
+		cmd, err := s.casStore.GetCommand(action.CommandDigest)
+		if err == nil {
+			outputFiles, outputDirectories, err = s.casStore.CollectOutputs(
+				workDir,
+				cmd.OutputFiles,
+				cmd.OutputDirectories,
+			)
+			if err != nil {
+				log.Printf("⚠️  Failed to collect outputs: %v", err)
+				// Output収集の失敗は実行失敗とはしない
+			}
+		}
+
+		// ワーキングディレクトリをクリーンアップ
+		defer func() {
+			if cleanupErr := os.RemoveAll(workDir); cleanupErr != nil {
+				log.Printf("⚠️  Failed to cleanup working directory: %v", cleanupErr)
+			} else {
+				log.Printf("🧹 Cleaned up working directory: %s", workDir)
+			}
+		}()
+	}
+
+	workerEndTime := time.Now()
 
 	// ExecutedActionMetadataを作成
 	executedActionMetadata := &remoteexecution.ExecutedActionMetadata{
@@ -542,6 +1077,8 @@ func (s *server) Execute(req *remoteexecution.ExecuteRequest, stream remoteexecu
 			ExitCode:          int32(exitCode),
 			StdoutRaw:         stdout,
 			StderrRaw:         stderr,
+			OutputFiles:       outputFiles,
+			OutputDirectories: outputDirectories,
 			ExecutionMetadata: executedActionMetadata,
 		},
 		CachedResult: false,
