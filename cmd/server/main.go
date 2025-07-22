@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"remote-build-demo/cmd/server/internal/actioncache"
 	"remote-build-demo/cmd/server/internal/casstore"
 	"remote-build-demo/cmd/server/internal/utils"
 
@@ -641,6 +642,13 @@ func main() {
 		log.Fatalf("failed to initialize CAS store: %v", err)
 	}
 
+	// Initialize ActionCache service
+	actionCachePath := filepath.Join(*casPath, "..", "action_cache")
+	actionCacheService, err := actioncache.NewActionCacheService(casStore, actionCachePath)
+	if err != nil {
+		log.Fatalf("failed to initialize ActionCache service: %v", err)
+	}
+
 	lis, err := net.Listen("tcp", fmt.Sprintf(":%d", *port))
 	if err != nil {
 		log.Fatalf("failed to listen: %v", err)
@@ -655,12 +663,13 @@ func main() {
 	remoteexecution.RegisterCapabilitiesServer(s, serverImpl)
 	remoteexecution.RegisterContentAddressableStorageServer(s, serverImpl)
 	remoteexecution.RegisterExecutionServer(s, serverImpl)
+	remoteexecution.RegisterActionCacheServer(s, actionCacheService)
 
 	// gRPCリフレクションを有効にする（grpc_cliなどで使用可能）
 	reflection.Register(s)
 
 	log.Printf("Remote execution gRPC server listening at %v", lis.Addr())
-	log.Printf("Services: Capabilities, ContentAddressableStorage, Execution")
+	log.Printf("Services: Capabilities, ContentAddressableStorage, Execution, ActionCache")
 	log.Printf("CAS store: %s", *casPath)
 	if err := s.Serve(lis); err != nil {
 		log.Fatalf("failed to serve: %v", err)
