@@ -340,45 +340,12 @@ func (c *CASStore) expandSymlink(symlinkNode *remoteexecution.SymlinkNode, targe
 }
 
 // CollectOutputs collects output files and directories from filesystem and stores them in CAS
+// (Legacy function for backward compatibility)
 func (c *CASStore) CollectOutputs(workDir string, outputFiles []string, outputDirs []string) (
 	[]*remoteexecution.OutputFile, []*remoteexecution.OutputDirectory, error) {
 
-	var outputFileResults []*remoteexecution.OutputFile
-	var outputDirResults []*remoteexecution.OutputDirectory
-
-	// Collect output files
-	for _, outputPath := range outputFiles {
-		fullPath := filepath.Join(workDir, outputPath)
-		if _, err := os.Stat(fullPath); os.IsNotExist(err) {
-			log.Printf("⚠️  Output file not found: %s", outputPath)
-			continue
-		}
-
-		outputFile, err := c.collectOutputFile(fullPath, outputPath)
-		if err != nil {
-			return nil, nil, fmt.Errorf("failed to collect output file %s: %v", outputPath, err)
-		}
-		outputFileResults = append(outputFileResults, outputFile)
-	}
-
-	// Collect output directories
-	for _, outputPath := range outputDirs {
-		fullPath := filepath.Join(workDir, outputPath)
-		if _, err := os.Stat(fullPath); os.IsNotExist(err) {
-			log.Printf("⚠️  Output directory not found: %s", outputPath)
-			continue
-		}
-
-		outputDir, err := c.collectOutputDirectory(fullPath, outputPath)
-		if err != nil {
-			return nil, nil, fmt.Errorf("failed to collect output directory %s: %v", outputPath, err)
-		}
-		outputDirResults = append(outputDirResults, outputDir)
-	}
-
-	log.Printf("📦 Collected %d output files and %d output directories",
-		len(outputFileResults), len(outputDirResults))
-	return outputFileResults, outputDirResults, nil
+	// Delegate to the new function with empty OutputPaths
+	return c.CollectOutputsWithPaths(workDir, outputFiles, outputDirs, []string{})
 }
 
 // collectOutputFile collects a single output file and stores it in CAS
@@ -502,6 +469,100 @@ func (c *CASStore) buildDirectoryTree(dirPath string) (*remoteexecution.Director
 	}
 
 	return directory, nil
+}
+
+// CollectOutputsWithPaths collects output files and directories from filesystem and stores them in CAS,
+// including OutputPaths.
+func (c *CASStore) CollectOutputsWithPaths(workDir string, outputFiles []string, outputDirs []string, outputPaths []string) (
+	[]*remoteexecution.OutputFile, []*remoteexecution.OutputDirectory, error) {
+
+	log.Printf("🔍 Debug: Expected output files: %v", outputFiles)
+	log.Printf("🔍 Debug: Expected output directories: %v", outputDirs)
+	log.Printf("🔍 Debug: Expected output paths: %v", outputPaths)
+
+	var outputFileResults []*remoteexecution.OutputFile
+	var outputDirResults []*remoteexecution.OutputDirectory
+
+	// Collect output files
+	for _, outputPath := range outputFiles {
+		fullPath := filepath.Join(workDir, outputPath)
+		log.Printf("🔍 Debug: Looking for output file at: %s", fullPath)
+
+		if _, err := os.Stat(fullPath); os.IsNotExist(err) {
+			log.Printf("⚠️  Output file not found: %s", outputPath)
+
+			// Debug: 似たようなファイルがないか確認
+			baseDir := filepath.Dir(fullPath)
+			baseName := filepath.Base(outputPath)
+			log.Printf("🔍 Debug: Searching for similar files in %s with pattern *%s*", baseDir, baseName)
+
+			if entries, err := os.ReadDir(baseDir); err == nil {
+				for _, entry := range entries {
+					if strings.Contains(entry.Name(), baseName) || strings.Contains(baseName, entry.Name()) {
+						log.Printf("🔍 Debug: Found similar file: %s", entry.Name())
+					}
+				}
+			}
+			continue
+		}
+
+		outputFile, err := c.collectOutputFile(fullPath, outputPath)
+		if err != nil {
+			return nil, nil, fmt.Errorf("failed to collect output file %s: %v", outputPath, err)
+		}
+		outputFileResults = append(outputFileResults, outputFile)
+	}
+
+	// Collect output directories
+	for _, outputPath := range outputDirs {
+		fullPath := filepath.Join(workDir, outputPath)
+		if _, err := os.Stat(fullPath); os.IsNotExist(err) {
+			log.Printf("⚠️  Output directory not found: %s", outputPath)
+			continue
+		}
+
+		outputDir, err := c.collectOutputDirectory(fullPath, outputPath)
+		if err != nil {
+			return nil, nil, fmt.Errorf("failed to collect output directory %s: %v", outputPath, err)
+		}
+		outputDirResults = append(outputDirResults, outputDir)
+	}
+
+	// Collect output paths (新しいAPI対応)
+	for _, outputPath := range outputPaths {
+		fullPath := filepath.Join(workDir, outputPath)
+		log.Printf("🔍 Debug: Checking output path: %s", fullPath)
+
+		stat, err := os.Stat(fullPath)
+		if os.IsNotExist(err) {
+			log.Printf("⚠️  Output path not found: %s", outputPath)
+			continue
+		}
+		if err != nil {
+			log.Printf("⚠️  Failed to stat output path %s: %v", outputPath, err)
+			continue
+		}
+
+		if stat.IsDir() {
+			log.Printf("🔍 Debug: Output path is directory: %s", outputPath)
+			outputDir, err := c.collectOutputDirectory(fullPath, outputPath)
+			if err != nil {
+				return nil, nil, fmt.Errorf("failed to collect output directory %s: %v", outputPath, err)
+			}
+			outputDirResults = append(outputDirResults, outputDir)
+		} else {
+			log.Printf("🔍 Debug: Output path is file: %s", outputPath)
+			outputFile, err := c.collectOutputFile(fullPath, outputPath)
+			if err != nil {
+				return nil, nil, fmt.Errorf("failed to collect output file %s: %v", outputPath, err)
+			}
+			outputFileResults = append(outputFileResults, outputFile)
+		}
+	}
+
+	log.Printf("📦 Collected %d output files and %d output directories",
+		len(outputFileResults), len(outputDirResults))
+	return outputFileResults, outputDirResults, nil
 }
 
 // prepareWorkingDirectory creates a working directory and expands input files
@@ -986,6 +1047,11 @@ func (s *server) Execute(req *remoteexecution.ExecuteRequest, stream remoteexecu
 				log.Printf("🌍 Environment variables: %v", envVars)
 			}
 
+			// Debug: CommandのOutput設定を詳しくログ出力
+			log.Printf("📋 Command OutputFiles: %v", cmd.OutputFiles)
+			log.Printf("📋 Command OutputDirectories: %v", cmd.OutputDirectories)
+			log.Printf("📋 Command OutputPaths: %v", cmd.OutputPaths)
+
 			// ワーキングディレクトリを準備してInput Root Digestを展開
 			workDir, err = s.prepareWorkingDirectory(action)
 			if err != nil {
@@ -1031,13 +1097,30 @@ func (s *server) Execute(req *remoteexecution.ExecuteRequest, stream remoteexecu
 	if workDir != "" && action != nil {
 		log.Printf("📦 Collecting outputs from working directory...")
 
+		// Debug: ワーキングディレクトリの内容を詳しく確認
+		log.Printf("🔍 Debug: Listing all files in working directory...")
+		if err := filepath.Walk(workDir, func(path string, info os.FileInfo, err error) error {
+			if err != nil {
+				return err
+			}
+			relPath, _ := filepath.Rel(workDir, path)
+			if relPath != "." {
+				log.Printf("🔍   Found: %s (size: %d, mode: %v)", relPath, info.Size(), info.Mode())
+			}
+			return nil
+		}); err != nil {
+			log.Printf("🔍 Debug: Failed to walk directory: %v", err)
+		}
+
 		// Commandから期待されるOutput pathsを取得
 		cmd, err := s.casStore.GetCommand(action.CommandDigest)
 		if err == nil {
-			outputFiles, outputDirectories, err = s.casStore.CollectOutputs(
+			// Legacy OutputFiles/OutputDirectories + 新しいOutputPaths両方に対応
+			outputFiles, outputDirectories, err = s.casStore.CollectOutputsWithPaths(
 				workDir,
 				cmd.OutputFiles,
 				cmd.OutputDirectories,
+				cmd.OutputPaths, // OutputPathsも追加
 			)
 			if err != nil {
 				log.Printf("⚠️  Failed to collect outputs: %v", err)
