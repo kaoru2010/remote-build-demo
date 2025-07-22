@@ -12,6 +12,8 @@
   commit message here
   COMMIT
   ```
+- Prefer specific file paths over `git add .` to avoid accidentally committing unrelated files
+- Always show `git status` first, then use explicit file paths: `git add file1.go file2.go dir/file3.go`
 
 ## Development Workflow
 - Run auto-formatting (`pnpm format:all`) before committing
