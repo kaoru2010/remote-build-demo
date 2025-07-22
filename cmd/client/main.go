@@ -3,9 +3,8 @@ package main
 import (
 	"context"
 	"flag"
-	"fmt"
+	"io"
 	"log"
-	"time"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
@@ -15,7 +14,7 @@ import (
 
 func main() {
 	serverAddr := flag.String("server", "localhost:50051", "The server address in the format of host:port")
-	instanceName := flag.String("instance", "", "The instance name for the remote execution server")
+	command := flag.String("command", "echo Hello Docker + Nix!", "Command to execute in Docker + Nix environment")
 	flag.Parse()
 
 	// サーバーに接続
@@ -25,42 +24,81 @@ func main() {
 	}
 	defer conn.Close()
 
-	// Capabilitiesクライアントを作成
-	client := remoteexecution.NewCapabilitiesClient(conn)
+	// Execution クライアントを作成
+	execClient := remoteexecution.NewExecutionClient(conn)
 
-	// Context with timeout
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second*10)
-	defer cancel()
+	log.Printf("🚀 Testing Docker + Nix execution with command: %s", *command)
 
-	// GetCapabilitiesを呼び出し
-	fmt.Printf("Calling GetCapabilities with instance_name: %s\n", *instanceName)
-	req := &remoteexecution.GetCapabilitiesRequest{
-		InstanceName: *instanceName,
+	// ExecuteRequest を作成（プロトタイプ用にHashにコマンドを設定）
+	req := &remoteexecution.ExecuteRequest{
+		InstanceName: "docker-nix-test",
+		ActionDigest: &remoteexecution.Digest{
+			Hash:      *command, // プロトタイプ用: コマンドをハッシュとして渡す
+			SizeBytes: int64(len(*command)),
+		},
+		SkipCacheLookup: true,
 	}
 
-	resp, err := client.GetCapabilities(ctx, req)
+	// Execute を実行
+	log.Printf("📡 Calling Execute...")
+	stream, err := execClient.Execute(context.Background(), req)
 	if err != nil {
-		log.Fatalf("GetCapabilities failed: %v", err)
+		log.Fatalf("Execute failed: %v", err)
 	}
 
-	// レスポンスを表示
-	fmt.Println("Server Capabilities:")
-	fmt.Printf("  API Version - Low: %d.%d.%d, High: %d.%d.%d\n",
-		resp.LowApiVersion.Major, resp.LowApiVersion.Minor, resp.LowApiVersion.Patch,
-		resp.HighApiVersion.Major, resp.HighApiVersion.Minor, resp.HighApiVersion.Patch)
+	// レスポンスを受信
+	for {
+		operation, err := stream.Recv()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			log.Fatalf("Stream error: %v", err)
+		}
 
-	if resp.CacheCapabilities != nil {
-		fmt.Println("  Cache Capabilities:")
-		fmt.Printf("    Digest Functions: %v\n", resp.CacheCapabilities.DigestFunctions)
-		fmt.Printf("    Max Batch Total Size: %d bytes\n", resp.CacheCapabilities.MaxBatchTotalSizeBytes)
-		fmt.Printf("    Action Cache Update Enabled: %t\n", resp.CacheCapabilities.ActionCacheUpdateCapabilities.UpdateEnabled)
+		log.Printf("📨 Received operation: %s (done: %t)", operation.Name, operation.Done)
+
+		// メタデータの解析
+		if operation.Metadata != nil {
+			var metadata remoteexecution.ExecuteOperationMetadata
+			if err := operation.Metadata.UnmarshalTo(&metadata); err == nil {
+				log.Printf("🔍 Stage: %s", metadata.Stage)
+				if metadata.ActionDigest != nil {
+					log.Printf("🔍 ActionDigest: %s", metadata.ActionDigest.Hash)
+				}
+			}
+		}
+
+		// 完了時のレスポンス処理
+		if operation.Done {
+			if result := operation.GetResponse(); result != nil {
+				var executeResp remoteexecution.ExecuteResponse
+				if err := result.UnmarshalTo(&executeResp); err == nil {
+					log.Printf("✅ Execution completed!")
+					log.Printf("📊 Exit code: %d", executeResp.Result.ExitCode)
+					log.Printf("📄 Stdout: %s", string(executeResp.Result.StdoutRaw))
+					if len(executeResp.Result.StderrRaw) > 0 {
+						log.Printf("⚠️  Stderr: %s", string(executeResp.Result.StderrRaw))
+					}
+					log.Printf("💬 Message: %s", executeResp.Message)
+
+					// 実行メタデータの表示
+					if executeResp.Result.ExecutionMetadata != nil {
+						metadata := executeResp.Result.ExecutionMetadata
+						log.Printf("🤖 Worker: %s", metadata.Worker)
+						if metadata.ExecutionStartTimestamp != nil && metadata.ExecutionCompletedTimestamp != nil {
+							duration := metadata.ExecutionCompletedTimestamp.AsTime().Sub(metadata.ExecutionStartTimestamp.AsTime())
+							log.Printf("⏱️  Execution duration: %v", duration)
+						}
+					}
+				}
+			}
+
+			if errorResult := operation.GetError(); errorResult != nil {
+				log.Printf("❌ Operation failed: %s", errorResult.Message)
+			}
+		}
 	}
 
-	if resp.ExecutionCapabilities != nil {
-		fmt.Println("  Execution Capabilities:")
-		fmt.Printf("    Digest Function: %v\n", resp.ExecutionCapabilities.DigestFunction)
-		fmt.Printf("    Execution Enabled: %t\n", resp.ExecutionCapabilities.ExecEnabled)
-	}
-
-	fmt.Println("Successfully connected to remote execution server!")
+	log.Printf("🏁 Client test completed")
 }

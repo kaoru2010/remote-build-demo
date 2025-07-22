@@ -6,6 +6,9 @@ import (
 	"fmt"
 	"log"
 	"net"
+	"os"
+	"os/exec"
+	"strings"
 	"time"
 
 	"google.golang.org/genproto/googleapis/longrunning"
@@ -142,8 +145,61 @@ func (s *server) GetTree(req *remoteexecution.GetTreeRequest, stream remoteexecu
 
 // Execution サービスの実装
 
+// executeInDockerNix executes a command in Docker + Nix environment
+func executeInDockerNix(command []string) (stdout []byte, stderr []byte, exitCode int, err error) {
+	log.Printf("🐳 Executing in Docker + Nix: %v", command)
+
+	// nix_root ディレクトリの存在確認
+	nixRootPath := "nix_root"
+	if _, err := os.Stat(nixRootPath); os.IsNotExist(err) {
+		return nil, nil, 1, fmt.Errorf("nix_root directory not found: %s", nixRootPath)
+	}
+
+	// Docker volume の存在確認と作成
+	checkVolumeCmd := exec.Command("docker", "volume", "inspect", "nix-store")
+	if err := checkVolumeCmd.Run(); err != nil {
+		log.Printf("📦 Creating nix-store volume...")
+		createVolumeCmd := exec.Command("docker", "volume", "create", "nix-store")
+		if err := createVolumeCmd.Run(); err != nil {
+			return nil, nil, 1, fmt.Errorf("failed to create nix-store volume: %v", err)
+		}
+	}
+
+	// コマンドをシェルスクリプトとして結合
+	commandStr := strings.Join(command, " ")
+
+	// Docker Compose コマンドを構築
+	dockerCmd := exec.Command(
+		"docker", "compose", "run", "--rm", "nix-shell",
+		"nix", "develop", "--command", "bash", "-c", commandStr,
+	)
+
+	// nix_root ディレクトリで実行
+	dockerCmd.Dir = nixRootPath
+
+	// 実行時間計測開始
+	startTime := time.Now()
+
+	// 実行
+	output, err := dockerCmd.CombinedOutput()
+
+	duration := time.Since(startTime)
+	log.Printf("⏱️  Execution completed in %v", duration)
+
+	if err != nil {
+		log.Printf("❌ Command failed: %v", err)
+		if exitError, ok := err.(*exec.ExitError); ok {
+			return nil, output, exitError.ExitCode(), nil
+		}
+		return nil, output, 1, nil
+	}
+
+	log.Printf("✅ Command succeeded")
+	return output, nil, 0, nil
+}
+
 func (s *server) Execute(req *remoteexecution.ExecuteRequest, stream remoteexecution.Execution_ExecuteServer) error {
-	log.Printf("🚀 Execute called - starting detailed analysis")
+	log.Printf("🚀 Execute called - Docker + Nix prototype")
 
 	// ExecuteRequestの詳細な内容をdump
 	log.Printf("📋 ExecuteRequest Details:")
@@ -152,53 +208,55 @@ func (s *server) Execute(req *remoteexecution.ExecuteRequest, stream remoteexecu
 
 	if req.ActionDigest != nil {
 		log.Printf("  ActionDigest:")
-		log.Printf("    Hash: %s", req.ActionDigest.Hash)
-		log.Printf("    SizeBytes: %d", req.ActionDigest.SizeBytes)
+		log.Printf("  Hash: %s", req.ActionDigest.Hash)
+		log.Printf("  SizeBytes: %d", req.ActionDigest.SizeBytes)
 	} else {
 		log.Printf("  ActionDigest: nil")
 	}
 
-	if req.ExecutionPolicy != nil {
-		log.Printf("  ExecutionPolicy:")
-		log.Printf("    Priority: %d", req.ExecutionPolicy.Priority)
+	// プロトタイプ実装: ActionDigest.Hash をコマンドとして解釈
+	// 例: "echo hello world" のようなコマンドをハッシュとして渡す
+	var command []string
+	if req.ActionDigest != nil && req.ActionDigest.Hash != "" {
+		// ハッシュをコマンドとして解釈（プロトタイプ用）
+		commandStr := req.ActionDigest.Hash
+		command = strings.Fields(commandStr)
+		log.Printf("🔍 Interpreting hash as command: %v", command)
 	} else {
-		log.Printf("  ExecutionPolicy: nil")
+		// デフォルトコマンド
+		command = []string{"echo", "Hello World from Docker + Nix!"}
+		log.Printf("🔧 Using default command: %v", command)
 	}
-
-	if req.ResultsCachePolicy != nil {
-		log.Printf("  ResultsCachePolicy:")
-		log.Printf("    Priority: %d", req.ResultsCachePolicy.Priority)
-	} else {
-		log.Printf("  ResultsCachePolicy: nil")
-	}
-
-	// TODO: 本来はここでCASからActionを取得する
-	log.Printf("📝 Next steps (not implemented yet):")
-	log.Printf("  1. Fetch Action from CAS using action_digest: %s", req.ActionDigest.Hash)
-	log.Printf("  2. Parse Action to get command_digest and input_root_digest")
-	log.Printf("  3. Fetch Command from CAS using command_digest")
-	log.Printf("  4. Fetch input files from CAS using input_root_digest")
-	log.Printf("  5. Execute command in sandbox environment")
-	log.Printf("  6. Upload output files to CAS")
-	log.Printf("  7. Return ActionResult with output digests")
-
-	// Hello World実装: 簡単な成功レスポンスを返す
-	operationName := fmt.Sprintf("operations/hello-world-%d", time.Now().Unix())
 
 	// 実行時刻の設定
 	now := time.Now()
-	queuedTime := now.Add(-5 * time.Second)        // 5秒前にキューイング
-	workerStartTime := now.Add(-4 * time.Second)   // 4秒前にワーカー開始
-	inputFetchStart := now.Add(-3 * time.Second)   // 3秒前に入力取得開始
-	inputFetchEnd := now.Add(-2 * time.Second)     // 2秒前に入力取得完了
-	executionStart := now.Add(-2 * time.Second)    // 2秒前に実行開始
-	executionEnd := now.Add(-1 * time.Second)      // 1秒前に実行完了
-	outputUploadStart := now.Add(-1 * time.Second) // 1秒前に出力アップロード開始
-	workerEndTime := now                           // 現在時刻でワーカー完了
+	queuedTime := now
+	workerStartTime := now
+	inputFetchStart := now
+	inputFetchEnd := now
+	executionStart := now
+
+	// Docker + Nix環境でコマンド実行
+	stdout, stderr, exitCode, err := executeInDockerNix(command)
+
+	executionEnd := time.Now()
+	outputUploadStart := executionEnd
+	workerEndTime := executionEnd
+
+	var executionError error
+	var statusCode codes.Code = codes.OK
+	var statusMessage string = "Execution completed successfully"
+
+	if err != nil {
+		log.Printf("❌ Execution failed: %v", err)
+		statusCode = codes.Internal
+		statusMessage = fmt.Sprintf("Execution failed: %v", err)
+		executionError = err
+	}
 
 	// ExecutedActionMetadataを作成
 	executedActionMetadata := &remoteexecution.ExecutedActionMetadata{
-		Worker:                         "hello-world-worker-1",
+		Worker:                         "docker-nix-worker-1",
 		QueuedTimestamp:                timestamppb.New(queuedTime),
 		WorkerStartTimestamp:           timestamppb.New(workerStartTime),
 		WorkerCompletedTimestamp:       timestamppb.New(workerEndTime),
@@ -207,32 +265,39 @@ func (s *server) Execute(req *remoteexecution.ExecuteRequest, stream remoteexecu
 		ExecutionStartTimestamp:        timestamppb.New(executionStart),
 		ExecutionCompletedTimestamp:    timestamppb.New(executionEnd),
 		OutputUploadStartTimestamp:     timestamppb.New(outputUploadStart),
-		OutputUploadCompletedTimestamp: timestamppb.New(now),
+		OutputUploadCompletedTimestamp: timestamppb.New(workerEndTime),
 	}
 
 	// ExecuteResponseを作成
 	executeResp := &remoteexecution.ExecuteResponse{
 		Result: &remoteexecution.ActionResult{
-			ExitCode:          0,
-			StdoutRaw:         []byte("Hello World from Remote Execution!"),
-			StderrRaw:         []byte(""),
-			ExecutionMetadata: executedActionMetadata, // ExecutedActionMetadataを追加
+			ExitCode:          int32(exitCode),
+			StdoutRaw:         stdout,
+			StderrRaw:         stderr,
+			ExecutionMetadata: executedActionMetadata,
 		},
 		CachedResult: false,
 		Status: &grpcstatus.Status{
-			Code: int32(codes.OK),
+			Code:    int32(statusCode),
+			Message: statusMessage,
 		},
-		Message: "Hello World execution completed successfully",
+		Message: statusMessage,
 	}
 
-	// ExecuteOperationMetadataを作成（partial_execution_metadataも含む）
+	// エラーが発生した場合はExecuteResponseにもエラー情報を含める
+	if executionError != nil {
+		executeResp.Status.Message = executionError.Error()
+	}
+
+	// ExecuteOperationMetadataを作成
 	metadata := &remoteexecution.ExecuteOperationMetadata{
 		Stage:                    remoteexecution.ExecutionStage_COMPLETED,
 		ActionDigest:             req.ActionDigest,
-		PartialExecutionMetadata: executedActionMetadata, // 実行メタデータも含める
+		PartialExecutionMetadata: executedActionMetadata,
 	}
 
 	// Operationを作成
+	operationName := fmt.Sprintf("operations/docker-nix-%d", time.Now().Unix())
 	operation := &longrunning.Operation{
 		Name: operationName,
 		Done: true,
@@ -255,7 +320,7 @@ func (s *server) Execute(req *remoteexecution.ExecuteRequest, stream remoteexecu
 		return err
 	}
 
-	log.Printf("Execute completed: %s", operationName)
+	log.Printf("Execute completed: %s (exit code: %d)", operationName, exitCode)
 	return nil
 }
 
