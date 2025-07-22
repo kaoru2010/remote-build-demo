@@ -59,3 +59,16 @@ cas_store/
 # submodule
 /buck2_demo_root
 /remote-apis
+
+# Go executable files in cmd directories
+cmd/server/server
+cmd/client/client
+cmd/*/main
+cmd/test-*/main
+
+# Test executables and temporary files
+test-input-output
+*-test
+
+# Nix execution workspace
+nix_root/workspace/
