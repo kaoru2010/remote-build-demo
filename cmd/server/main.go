@@ -25,6 +25,7 @@ import (
 
 	remoteexecution "github.com/bazelbuild/remote-apis/build/bazel/remote/execution/v2"
 	"github.com/bazelbuild/remote-apis/build/bazel/semver"
+	"google.golang.org/protobuf/proto"
 )
 
 // CASStore implements a simple filesystem-based Content Addressable Storage
@@ -116,6 +117,96 @@ func (c *CASStore) HasBlob(digest *remoteexecution.Digest) bool {
 	path := c.blobPath(digest)
 	_, err := os.Stat(path)
 	return err == nil
+}
+
+// Action/Command helper functions
+
+// CreateCommand creates a Command protobuf message and stores it in CAS
+func (c *CASStore) CreateCommand(arguments []string, envVars map[string]string) (*remoteexecution.Command, *remoteexecution.Digest, error) {
+	command := &remoteexecution.Command{
+		Arguments: arguments,
+	}
+
+	// Add environment variables
+	for name, value := range envVars {
+		command.EnvironmentVariables = append(command.EnvironmentVariables,
+			&remoteexecution.Command_EnvironmentVariable{
+				Name:  name,
+				Value: value,
+			})
+	}
+
+	// Serialize command
+	data, err := proto.Marshal(command)
+	if err != nil {
+		return nil, nil, fmt.Errorf("failed to marshal command: %v", err)
+	}
+
+	// Store in CAS
+	digest, err := c.StoreBlob(data)
+	if err != nil {
+		return nil, nil, fmt.Errorf("failed to store command: %v", err)
+	}
+
+	log.Printf("📝 Created command: %v -> %s", arguments, digest.Hash[:8])
+	return command, digest, nil
+}
+
+// GetCommand retrieves and parses a Command from CAS
+func (c *CASStore) GetCommand(digest *remoteexecution.Digest) (*remoteexecution.Command, error) {
+	data, err := c.ReadBlob(digest)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read command blob: %v", err)
+	}
+
+	command := &remoteexecution.Command{}
+	if err := proto.Unmarshal(data, command); err != nil {
+		return nil, fmt.Errorf("failed to unmarshal command: %v", err)
+	}
+
+	log.Printf("📖 Retrieved command: %v (from %s)", command.Arguments, digest.Hash[:8])
+	return command, nil
+}
+
+// CreateAction creates an Action protobuf message and stores it in CAS
+func (c *CASStore) CreateAction(commandDigest *remoteexecution.Digest, inputRootDigest *remoteexecution.Digest) (*remoteexecution.Action, *remoteexecution.Digest, error) {
+	action := &remoteexecution.Action{
+		CommandDigest:   commandDigest,
+		InputRootDigest: inputRootDigest,
+	}
+
+	// Serialize action
+	data, err := proto.Marshal(action)
+	if err != nil {
+		return nil, nil, fmt.Errorf("failed to marshal action: %v", err)
+	}
+
+	// Store in CAS
+	digest, err := c.StoreBlob(data)
+	if err != nil {
+		return nil, nil, fmt.Errorf("failed to store action: %v", err)
+	}
+
+	log.Printf("📋 Created action: cmd=%s input=%s -> %s",
+		commandDigest.Hash[:8], inputRootDigest.Hash[:8], digest.Hash[:8])
+	return action, digest, nil
+}
+
+// GetAction retrieves and parses an Action from CAS
+func (c *CASStore) GetAction(digest *remoteexecution.Digest) (*remoteexecution.Action, error) {
+	data, err := c.ReadBlob(digest)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read action blob: %v", err)
+	}
+
+	action := &remoteexecution.Action{}
+	if err := proto.Unmarshal(data, action); err != nil {
+		return nil, fmt.Errorf("failed to unmarshal action: %v", err)
+	}
+
+	log.Printf("📋 Retrieved action: cmd=%s input=%s (from %s)",
+		action.CommandDigest.Hash[:8], action.InputRootDigest.Hash[:8], digest.Hash[:8])
+	return action, nil
 }
 
 // Server implements the remote execution services
@@ -288,8 +379,11 @@ func (s *server) GetTree(req *remoteexecution.GetTreeRequest, stream remoteexecu
 // Execution サービスの実装
 
 // executeInDockerNix executes a command in Docker + Nix environment
-func executeInDockerNix(command []string) (stdout []byte, stderr []byte, exitCode int, err error) {
+func executeInDockerNix(command []string, envVars map[string]string) (stdout []byte, stderr []byte, exitCode int, err error) {
 	log.Printf("🐳 Executing in Docker + Nix: %v", command)
+	if len(envVars) > 0 {
+		log.Printf("🌍 With environment: %v", envVars)
+	}
 
 	// nix_root ディレクトリの存在確認
 	nixRootPath := "nix_root"
@@ -307,13 +401,23 @@ func executeInDockerNix(command []string) (stdout []byte, stderr []byte, exitCod
 		}
 	}
 
-	// コマンドをシェルスクリプトとして結合
+	// 環境変数をエクスポートするスクリプトを構築
+	var scriptParts []string
+	for name, value := range envVars {
+		scriptParts = append(scriptParts, fmt.Sprintf("export %s=%q", name, value))
+	}
+
+	// コマンドを追加
 	commandStr := strings.Join(command, " ")
+	scriptParts = append(scriptParts, commandStr)
+
+	fullScript := strings.Join(scriptParts, "; ")
+	log.Printf("📜 Full script: %s", fullScript)
 
 	// Docker Compose コマンドを構築
 	dockerCmd := exec.Command(
 		"docker", "compose", "run", "--rm", "nix-shell",
-		"nix", "develop", "--command", "bash", "-c", commandStr,
+		"nix", "develop", "--command", "bash", "-c", fullScript,
 	)
 
 	// nix_root ディレクトリで実行
@@ -356,14 +460,36 @@ func (s *server) Execute(req *remoteexecution.ExecuteRequest, stream remoteexecu
 		log.Printf("  ActionDigest: nil")
 	}
 
-	// プロトタイプ実装: ActionDigest.Hash をコマンドとして解釈
-	// 例: "echo hello world" のようなコマンドをハッシュとして渡す
+	// CAS から Action と Command を取得
 	var command []string
+	var envVars map[string]string = make(map[string]string)
+
 	if req.ActionDigest != nil && req.ActionDigest.Hash != "" {
-		// ハッシュをコマンドとして解釈（プロトタイプ用）
-		commandStr := req.ActionDigest.Hash
-		command = strings.Fields(commandStr)
-		log.Printf("🔍 Interpreting hash as command: %v", command)
+		// CAS から Action を取得
+		action, err := s.casStore.GetAction(req.ActionDigest)
+		if err != nil {
+			log.Printf("❌ Failed to get action: %v", err)
+			// フォールバック: ハッシュをコマンドとして解釈（下位互換性）
+			command = strings.Fields(req.ActionDigest.Hash)
+			log.Printf("🔧 Fallback: interpreting hash as command: %v", command)
+		} else {
+			// CAS から Command を取得
+			cmd, err := s.casStore.GetCommand(action.CommandDigest)
+			if err != nil {
+				return status.Errorf(codes.Internal, "failed to get command: %v", err)
+			}
+
+			command = cmd.Arguments
+			log.Printf("✅ Retrieved command from CAS: %v", command)
+
+			// 環境変数を設定
+			for _, envVar := range cmd.EnvironmentVariables {
+				envVars[envVar.Name] = envVar.Value
+			}
+			if len(envVars) > 0 {
+				log.Printf("🌍 Environment variables: %v", envVars)
+			}
+		}
 	} else {
 		// デフォルトコマンド
 		command = []string{"echo", "Hello World from Docker + Nix!"}
@@ -379,7 +505,7 @@ func (s *server) Execute(req *remoteexecution.ExecuteRequest, stream remoteexecu
 	executionStart := now
 
 	// Docker + Nix環境でコマンド実行
-	stdout, stderr, exitCode, err := executeInDockerNix(command)
+	stdout, stderr, exitCode, err := executeInDockerNix(command, envVars)
 
 	executionEnd := time.Now()
 	outputUploadStart := executionEnd
