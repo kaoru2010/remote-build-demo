@@ -2,12 +2,15 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"flag"
 	"fmt"
 	"log"
 	"net"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -24,11 +27,103 @@ import (
 	"github.com/bazelbuild/remote-apis/build/bazel/semver"
 )
 
+// CASStore implements a simple filesystem-based Content Addressable Storage
+type CASStore struct {
+	basePath string
+}
+
+// NewCASStore creates a new CAS store with the given base path
+func NewCASStore(basePath string) (*CASStore, error) {
+	store := &CASStore{basePath: basePath}
+
+	// Ensure base directory exists
+	if err := os.MkdirAll(basePath, 0755); err != nil {
+		return nil, fmt.Errorf("failed to create CAS directory: %v", err)
+	}
+
+	log.Printf("📦 CAS store initialized at: %s", basePath)
+	return store, nil
+}
+
+// computeDigest calculates SHA256 hash and returns a Digest
+func (c *CASStore) computeDigest(data []byte) *remoteexecution.Digest {
+	hash := sha256.Sum256(data)
+	return &remoteexecution.Digest{
+		Hash:      hex.EncodeToString(hash[:]),
+		SizeBytes: int64(len(data)),
+	}
+}
+
+// blobPath returns the filesystem path for a given digest
+func (c *CASStore) blobPath(digest *remoteexecution.Digest) string {
+	// Split hash into directory structure: cas_store/ab/abcdef123...
+	hash := digest.Hash
+	if len(hash) < 2 {
+		return filepath.Join(c.basePath, "blobs", hash)
+	}
+	dir := hash[:2]
+	return filepath.Join(c.basePath, "blobs", dir, hash)
+}
+
+// StoreBlob stores data and returns its digest
+func (c *CASStore) StoreBlob(data []byte) (*remoteexecution.Digest, error) {
+	digest := c.computeDigest(data)
+	path := c.blobPath(digest)
+
+	// Create directory if it doesn't exist
+	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+		return nil, fmt.Errorf("failed to create blob directory: %v", err)
+	}
+
+	// Skip if already exists
+	if _, err := os.Stat(path); err == nil {
+		log.Printf("🔄 Blob already exists: %s", digest.Hash[:8])
+		return digest, nil
+	}
+
+	// Write data to file
+	if err := os.WriteFile(path, data, 0644); err != nil {
+		return nil, fmt.Errorf("failed to write blob: %v", err)
+	}
+
+	log.Printf("💾 Stored blob: %s (%d bytes)", digest.Hash[:8], len(data))
+	return digest, nil
+}
+
+// ReadBlob reads data for the given digest
+func (c *CASStore) ReadBlob(digest *remoteexecution.Digest) ([]byte, error) {
+	path := c.blobPath(digest)
+
+	data, err := os.ReadFile(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, fmt.Errorf("blob not found: %s", digest.Hash[:8])
+		}
+		return nil, fmt.Errorf("failed to read blob: %v", err)
+	}
+
+	// Verify size matches
+	if int64(len(data)) != digest.SizeBytes {
+		return nil, fmt.Errorf("blob size mismatch: expected %d, got %d", digest.SizeBytes, len(data))
+	}
+
+	log.Printf("📖 Read blob: %s (%d bytes)", digest.Hash[:8], len(data))
+	return data, nil
+}
+
+// HasBlob checks if a blob exists
+func (c *CASStore) HasBlob(digest *remoteexecution.Digest) bool {
+	path := c.blobPath(digest)
+	_, err := os.Stat(path)
+	return err == nil
+}
+
 // Server implements the remote execution services
 type server struct {
 	remoteexecution.UnimplementedCapabilitiesServer
 	remoteexecution.UnimplementedContentAddressableStorageServer
 	remoteexecution.UnimplementedExecutionServer
+	casStore *CASStore
 }
 
 func (s *server) GetCapabilities(ctx context.Context, req *remoteexecution.GetCapabilitiesRequest) (*remoteexecution.ServerCapabilities, error) {
@@ -91,23 +186,58 @@ func (s *server) GetCapabilities(ctx context.Context, req *remoteexecution.GetCa
 func (s *server) FindMissingBlobs(ctx context.Context, req *remoteexecution.FindMissingBlobsRequest) (*remoteexecution.FindMissingBlobsResponse, error) {
 	log.Printf("FindMissingBlobs called with instance_name: %s, blob count: %d", req.InstanceName, len(req.BlobDigests))
 
-	// Hello World実装: すべてのblobが見つからないと返す
+	var missingBlobs []*remoteexecution.Digest
+	for _, digest := range req.BlobDigests {
+		if !s.casStore.HasBlob(digest) {
+			missingBlobs = append(missingBlobs, digest)
+			log.Printf("📭 Missing blob: %s", digest.Hash[:8])
+		} else {
+			log.Printf("✅ Found blob: %s", digest.Hash[:8])
+		}
+	}
+
+	log.Printf("📊 Missing: %d/%d blobs", len(missingBlobs), len(req.BlobDigests))
 	return &remoteexecution.FindMissingBlobsResponse{
-		MissingBlobDigests: req.BlobDigests,
+		MissingBlobDigests: missingBlobs,
 	}, nil
 }
 
 func (s *server) BatchUpdateBlobs(ctx context.Context, req *remoteexecution.BatchUpdateBlobsRequest) (*remoteexecution.BatchUpdateBlobsResponse, error) {
 	log.Printf("BatchUpdateBlobs called with instance_name: %s, request count: %d", req.InstanceName, len(req.Requests))
 
-	// Hello World実装: すべて成功したと返す
 	responses := make([]*remoteexecution.BatchUpdateBlobsResponse_Response, len(req.Requests))
 	for i, blobReq := range req.Requests {
-		responses[i] = &remoteexecution.BatchUpdateBlobsResponse_Response{
-			Digest: blobReq.Digest,
-			Status: &grpcstatus.Status{
-				Code: int32(codes.OK),
-			},
+		// Store the blob
+		storedDigest, err := s.casStore.StoreBlob(blobReq.Data)
+
+		if err != nil {
+			log.Printf("❌ Failed to store blob: %v", err)
+			responses[i] = &remoteexecution.BatchUpdateBlobsResponse_Response{
+				Digest: blobReq.Digest,
+				Status: &grpcstatus.Status{
+					Code:    int32(codes.Internal),
+					Message: err.Error(),
+				},
+			}
+		} else {
+			// Verify digest matches
+			if storedDigest.Hash != blobReq.Digest.Hash {
+				log.Printf("❌ Digest mismatch: expected %s, got %s", blobReq.Digest.Hash[:8], storedDigest.Hash[:8])
+				responses[i] = &remoteexecution.BatchUpdateBlobsResponse_Response{
+					Digest: blobReq.Digest,
+					Status: &grpcstatus.Status{
+						Code:    int32(codes.InvalidArgument),
+						Message: "digest mismatch",
+					},
+				}
+			} else {
+				responses[i] = &remoteexecution.BatchUpdateBlobsResponse_Response{
+					Digest: storedDigest,
+					Status: &grpcstatus.Status{
+						Code: int32(codes.OK),
+					},
+				}
+			}
 		}
 	}
 
@@ -119,15 +249,27 @@ func (s *server) BatchUpdateBlobs(ctx context.Context, req *remoteexecution.Batc
 func (s *server) BatchReadBlobs(ctx context.Context, req *remoteexecution.BatchReadBlobsRequest) (*remoteexecution.BatchReadBlobsResponse, error) {
 	log.Printf("BatchReadBlobs called with instance_name: %s, digest count: %d", req.InstanceName, len(req.Digests))
 
-	// Hello World実装: 空のデータを返す
 	responses := make([]*remoteexecution.BatchReadBlobsResponse_Response, len(req.Digests))
 	for i, digest := range req.Digests {
-		responses[i] = &remoteexecution.BatchReadBlobsResponse_Response{
-			Digest: digest,
-			Data:   []byte("Hello World from CAS!"),
-			Status: &grpcstatus.Status{
-				Code: int32(codes.OK),
-			},
+		data, err := s.casStore.ReadBlob(digest)
+
+		if err != nil {
+			log.Printf("❌ Failed to read blob %s: %v", digest.Hash[:8], err)
+			responses[i] = &remoteexecution.BatchReadBlobsResponse_Response{
+				Digest: digest,
+				Status: &grpcstatus.Status{
+					Code:    int32(codes.NotFound),
+					Message: err.Error(),
+				},
+			}
+		} else {
+			responses[i] = &remoteexecution.BatchReadBlobsResponse_Response{
+				Digest: digest,
+				Data:   data,
+				Status: &grpcstatus.Status{
+					Code: int32(codes.OK),
+				},
+			}
 		}
 	}
 
@@ -403,7 +545,14 @@ func (s *server) WaitExecution(req *remoteexecution.WaitExecutionRequest, stream
 
 func main() {
 	port := flag.Int("port", 50051, "The server port")
+	casPath := flag.String("cas-path", "cas_store", "Path to CAS storage directory")
 	flag.Parse()
+
+	// Initialize CAS store
+	casStore, err := NewCASStore(*casPath)
+	if err != nil {
+		log.Fatalf("failed to initialize CAS store: %v", err)
+	}
 
 	lis, err := net.Listen("tcp", fmt.Sprintf(":%d", *port))
 	if err != nil {
@@ -411,7 +560,9 @@ func main() {
 	}
 
 	s := grpc.NewServer()
-	serverImpl := &server{}
+	serverImpl := &server{
+		casStore: casStore,
+	}
 
 	// 複数のサービスを登録
 	remoteexecution.RegisterCapabilitiesServer(s, serverImpl)
@@ -423,6 +574,7 @@ func main() {
 
 	log.Printf("Remote execution gRPC server listening at %v", lis.Addr())
 	log.Printf("Services: Capabilities, ContentAddressableStorage, Execution")
+	log.Printf("CAS store: %s", *casPath)
 	if err := s.Serve(lis); err != nil {
 		log.Fatalf("failed to serve: %v", err)
 	}
