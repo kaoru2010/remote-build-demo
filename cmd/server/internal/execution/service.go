@@ -39,8 +39,84 @@ func NewExecutionService(casStore *casstore.CASStore, exec executor.Executor) *E
 	}
 }
 
+// classifyExecutionError classifies execution errors into appropriate gRPC status codes
+func (s *ExecutionService) classifyExecutionError(ctx context.Context, err error) (codes.Code, string) {
+	if err == nil {
+		return codes.OK, "Execution completed successfully"
+	}
+
+	// Context関連エラーを最優先でチェック
+	if ctx.Err() == context.Canceled {
+		return codes.Canceled, "Execution was cancelled by client"
+	}
+	if ctx.Err() == context.DeadlineExceeded {
+		return codes.DeadlineExceeded, "Execution timeout"
+	}
+
+	// エラーメッセージに基づく分類
+	errStr := strings.ToLower(err.Error())
+	
+	// リソース関連エラー
+	if strings.Contains(errStr, "no space left") || 
+	   strings.Contains(errStr, "disk full") ||
+	   strings.Contains(errStr, "insufficient space") {
+		return codes.ResourceExhausted, fmt.Sprintf("Insufficient disk space: %v", err)
+	}
+	
+	if strings.Contains(errStr, "cannot allocate memory") ||
+	   strings.Contains(errStr, "out of memory") ||
+	   strings.Contains(errStr, "memory limit exceeded") {
+		return codes.ResourceExhausted, fmt.Sprintf("Insufficient memory: %v", err)
+	}
+
+	// Permission関連エラー
+	if strings.Contains(errStr, "permission denied") ||
+	   strings.Contains(errStr, "access denied") ||
+	   strings.Contains(errStr, "operation not permitted") {
+		return codes.PermissionDenied, fmt.Sprintf("Permission denied: %v", err)
+	}
+
+	// Not Found エラー
+	if strings.Contains(errStr, "no such file") ||
+	   strings.Contains(errStr, "file not found") ||
+	   strings.Contains(errStr, "command not found") {
+		return codes.NotFound, fmt.Sprintf("File or command not found: %v", err)
+	}
+
+	// Invalid Argument エラー
+	if strings.Contains(errStr, "invalid argument") ||
+	   strings.Contains(errStr, "bad argument") ||
+	   strings.Contains(errStr, "illegal argument") {
+		return codes.InvalidArgument, fmt.Sprintf("Invalid argument: %v", err)
+	}
+
+	// Temporary/Transient エラー (リトライ可能)
+	if strings.Contains(errStr, "temporary failure") ||
+	   strings.Contains(errStr, "service unavailable") ||
+	   strings.Contains(errStr, "connection refused") ||
+	   strings.Contains(errStr, "network unreachable") {
+		return codes.Unavailable, fmt.Sprintf("Temporary failure (retryable): %v", err)
+	}
+
+	// Docker関連の特定エラー
+	if strings.Contains(errStr, "docker: command not found") {
+		return codes.FailedPrecondition, "Docker is not available on this system"
+	}
+	
+	if strings.Contains(errStr, "docker daemon") ||
+	   strings.Contains(errStr, "cannot connect to docker") {
+		return codes.Unavailable, "Docker daemon is not running or accessible"
+	}
+
+	// デフォルトはInternal Server Error
+	return codes.Internal, fmt.Sprintf("Execution failed: %v", err)
+}
+
 // Execute implements the Execute RPC method
 func (s *ExecutionService) Execute(req *remoteexecution.ExecuteRequest, stream remoteexecution.Execution_ExecuteServer) error {
+	// gRPCストリームからcontextを取得
+	ctx := stream.Context()
+	
 	log.Printf("🚀 Execute called - %s executor", s.executor.Name())
 
 	// ExecuteRequestの詳細な内容をdump
@@ -75,7 +151,7 @@ func (s *ExecutionService) Execute(req *remoteexecution.ExecuteRequest, stream r
 			// CAS から Command を取得
 			cmd, err := s.casStore.GetCommand(action.CommandDigest)
 			if err != nil {
-				return status.Errorf(codes.Internal, "failed to get command: %v", err)
+				return status.Errorf(codes.NotFound, "command not found: %v", err)
 			}
 
 			command = cmd.Arguments
@@ -117,7 +193,7 @@ func (s *ExecutionService) Execute(req *remoteexecution.ExecuteRequest, stream r
 	inputFetchEnd := now
 	executionStart := now
 
-	// Executorでコマンド実行
+	// Executorでコマンド実行 - 修正: gRPCのcontextを使用
 	execCtx := &executor.ExecutionContext{
 		Command:     command,
 		Environment: envVars,
@@ -125,7 +201,7 @@ func (s *ExecutionService) Execute(req *remoteexecution.ExecuteRequest, stream r
 		Timeout:     30 * time.Second, // デフォルトタイムアウト
 	}
 
-	result, err := s.executor.Execute(context.Background(), execCtx)
+	result, err := s.executor.Execute(ctx, execCtx)
 
 	executionEnd := time.Now()
 	outputUploadStart := executionEnd
@@ -136,8 +212,9 @@ func (s *ExecutionService) Execute(req *remoteexecution.ExecuteRequest, stream r
 
 	if err != nil {
 		log.Printf("❌ Execution failed: %v", err)
-		statusCode = codes.Internal
-		statusMessage = fmt.Sprintf("Execution failed: %v", err)
+		
+		// 新しいエラー分類関数を使用
+		statusCode, statusMessage = s.classifyExecutionError(ctx, err)
 		executionError = err
 	}
 

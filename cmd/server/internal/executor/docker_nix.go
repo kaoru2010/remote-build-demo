@@ -71,9 +71,19 @@ func (e *DockerNixExecutor) Execute(ctx context.Context, execCtx *ExecutionConte
 
 	startTime := time.Now()
 
+	// Context の早期チェック
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+
 	// Docker volume の存在確認と作成
 	if err := e.ensureNixStoreVolume(); err != nil {
 		return nil, fmt.Errorf("failed to ensure nix-store volume: %v", err)
+	}
+
+	// Context の再チェック（ボリューム作成後）
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
 	}
 
 	// ワーキングディレクトリをnix_root内にコピー
@@ -87,21 +97,29 @@ func (e *DockerNixExecutor) Execute(ctx context.Context, execCtx *ExecutionConte
 		defer e.cleanupWorkspace(workspaceDir)
 	}
 
+	// Context の再チェック（ワークスペース準備後）
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+
 	// スクリプトを構築
 	script := e.buildExecutionScript(execCtx, workspaceDir != "")
 
-	// Docker Compose コマンドを実行
-	dockerCmd := e.buildDockerCommand(script)
+	// Docker Compose コマンドを実行 - Contextを考慮
+	dockerCmd := e.buildDockerCommandWithContext(ctx, script)
 	dockerCmd.Dir = e.nixRootPath
 
-	// タイムアウト処理
+	// タイムアウト処理の追加設定
 	if execCtx.Timeout > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, execCtx.Timeout)
 		defer cancel()
+		// コマンドのcontextも更新
+		dockerCmd = e.buildDockerCommandWithContext(ctx, script)
+		dockerCmd.Dir = e.nixRootPath
 	}
 
-	// 実行
+	// 実行 - Context対応のCombinedOutput()を使用
 	output, err := dockerCmd.CombinedOutput()
 	duration := time.Since(startTime)
 
@@ -109,6 +127,19 @@ func (e *DockerNixExecutor) Execute(ctx context.Context, execCtx *ExecutionConte
 
 	result := &ExecutionResult{
 		Duration: duration,
+	}
+
+	// Context エラーの詳細チェック
+	if err != nil {
+		// Context関連エラーを最初にチェック
+		if ctx.Err() == context.Canceled {
+			log.Printf("🚫 [%s] Execution was cancelled", e.Name())
+			return result, context.Canceled
+		}
+		if ctx.Err() == context.DeadlineExceeded {
+			log.Printf("⏰ [%s] Execution timed out", e.Name())
+			return result, context.DeadlineExceeded
+		}
 	}
 
 	// 結果をワーキングディレクトリにコピーバック
@@ -207,4 +238,13 @@ func (e *DockerNixExecutor) buildDockerCommand(script string) *exec.Cmd {
 		"nix", "develop", "--command", "bash", "-c", script,
 	}
 	return exec.Command("docker", dockerArgs...)
+}
+
+// buildDockerCommandWithContext constructs the Docker Compose command with context support
+func (e *DockerNixExecutor) buildDockerCommandWithContext(ctx context.Context, script string) *exec.Cmd {
+	dockerArgs := []string{
+		"compose", "run", "--rm", "nix-shell",
+		"nix", "develop", "--command", "bash", "-c", script,
+	}
+	return exec.CommandContext(ctx, "docker", dockerArgs...)
 }
