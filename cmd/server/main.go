@@ -13,6 +13,7 @@ import (
 	"remote-build-demo/cmd/server/internal/executor"
 	"remote-build-demo/cmd/server/internal/server"
 
+	"google.golang.org/genproto/googleapis/bytestream"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/reflection"
 
@@ -43,6 +44,7 @@ func main() {
 	// Initialize services
 	capabilitiesService := server.NewCapabilitiesService()
 	casService := server.NewCASService(casStore)
+	bytestreamService := server.NewByteStreamService(casStore)
 	executionService := execution.NewExecutionService(casStore, dockerNixExecutor)
 
 	// Initialize ActionCache service
@@ -62,6 +64,7 @@ func main() {
 	// Register all services
 	remoteexecution.RegisterCapabilitiesServer(s, capabilitiesService)
 	remoteexecution.RegisterContentAddressableStorageServer(s, casService)
+	bytestream.RegisterByteStreamServer(s, bytestreamService)
 	remoteexecution.RegisterExecutionServer(s, executionService)
 	remoteexecution.RegisterActionCacheServer(s, actionCacheService)
 
@@ -69,7 +72,7 @@ func main() {
 	reflection.Register(s)
 
 	log.Printf("Remote execution gRPC server listening at %v", lis.Addr())
-	log.Printf("Services: Capabilities, ContentAddressableStorage, Execution, ActionCache")
+	log.Printf("Services: Capabilities, ContentAddressableStorage, ByteStream, Execution, ActionCache")
 	log.Printf("Executor: %s", dockerNixExecutor.Name())
 	log.Printf("CAS store: %s", *casPath)
 
