@@ -188,7 +188,7 @@ pnpm format:check
 - `FindMissingBlobs` - 指定されたblobが存在するかチェック（Hello World実装では全て「見つからない」と返す）
 - `BatchUpdateBlobs` - 複数blobの一括アップロード（Hello World実装では全て「成功」と返す）
 - `BatchReadBlobs` - 複数blobの一括ダウンロード（Hello World実装では固定データを返す）
-- `GetTree` - ディレクトリツリーの取得（Hello World実装では「見つからない」と返す）
+- `GetTree` - ディレクトリツリーの取得（完全実装：再帰的探索、ページネーション、重複排除対応）
 
 ### Execution Service ✅
 
