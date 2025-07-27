@@ -27,7 +27,7 @@ func TestDirectExecutor_ContextCancelledBeforeExecution(t *testing.T) {
 
 	// エラーは context.Canceled であることを確認
 	assert.Equal(t, context.Canceled, err)
-	
+
 	// 結果は nil ではなく、適切なデフォルト値を持っている
 	assert.NotNil(t, result)
 	assert.Equal(t, 1, result.ExitCode)
@@ -56,7 +56,7 @@ func TestDirectExecutor_ContextTimeout(t *testing.T) {
 
 	// エラーは context.DeadlineExceeded またはその他のcontext error
 	assert.True(t, err == context.DeadlineExceeded || err == context.Canceled)
-	
+
 	// 結果は nil ではなく、適切なデフォルト値を持っている
 	assert.NotNil(t, result)
 	assert.Equal(t, 1, result.ExitCode)
@@ -79,7 +79,7 @@ func TestDirectExecutor_SuccessfulExecution(t *testing.T) {
 
 	// 成功時は エラーなし
 	assert.NoError(t, err)
-	
+
 	// 結果は適切に設定されている
 	assert.NotNil(t, result)
 	assert.Equal(t, 0, result.ExitCode)
@@ -103,7 +103,7 @@ func TestDirectExecutor_CommandFailure(t *testing.T) {
 
 	// コマンド失敗時はエラーなし（exit codeで表現）
 	assert.NoError(t, err)
-	
+
 	// 結果は失敗を示している
 	assert.NotNil(t, result)
 	assert.Equal(t, 1, result.ExitCode)
@@ -126,7 +126,7 @@ func TestDirectExecutor_InvalidCommand(t *testing.T) {
 	// 無効なコマンドはエラーになる
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "command is empty")
-	
+
 	// result は返されない（エラーのため）
 	_ = result
 }
@@ -162,4 +162,4 @@ func TestDirectExecutor_SupportsEnvironment(t *testing.T) {
 	require.NoError(t, err)
 
 	assert.True(t, executor.SupportsEnvironment())
-} 
+}

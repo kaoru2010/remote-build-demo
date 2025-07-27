@@ -12,14 +12,14 @@ import (
 // TestExecutionService_ClassifyExecutionError tests the error classification function
 func TestExecutionService_ClassifyExecutionError(t *testing.T) {
 	service := &ExecutionService{}
-	
+
 	// Test different error types
 	tests := []struct {
-		name           string
-		err            error
-		ctx            context.Context
-		expectedCode   codes.Code
-		expectedMsg    string
+		name         string
+		err          error
+		ctx          context.Context
+		expectedCode codes.Code
+		expectedMsg  string
 	}{
 		{
 			name:         "No error",
@@ -42,7 +42,7 @@ func TestExecutionService_ClassifyExecutionError(t *testing.T) {
 			expectedCode: codes.Internal, // Default error code is Internal, not Unknown
 		},
 	}
-	
+
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			code, msg := service.classifyExecutionError(tt.ctx, tt.err)
@@ -58,7 +58,7 @@ func TestExecutionService_ClassifyExecutionError(t *testing.T) {
 func TestDirectExecutor_NilResultPrevention(t *testing.T) {
 	// This test verifies that DirectExecutor never returns nil results
 	// which was the cause of the original panic
-	
+
 	// Test context cancellation scenario
 	t.Run("Context Cancelled", func(t *testing.T) {
 		exec, err := newDirectExecutorForTest()
@@ -69,11 +69,11 @@ func TestDirectExecutor_NilResultPrevention(t *testing.T) {
 
 		// This should not return nil result even when cancelled
 		result, execErr := executeDirectCommand(exec, ctx, []string{"echo", "test"})
-		
+
 		// Critical assertions - these verify our fix
 		assert.NotNil(t, result, "Result must never be nil")
 		assert.Equal(t, context.Canceled, execErr)
-		
+
 		// Type assertion to access fields
 		if r, ok := result.(*struct {
 			ExitCode int
@@ -83,7 +83,7 @@ func TestDirectExecutor_NilResultPrevention(t *testing.T) {
 		}); ok {
 			assert.Equal(t, 1, r.ExitCode)
 			assert.NotEmpty(t, r.Stderr)
-			
+
 			// Verify we can safely access all result fields (no panic)
 			_ = r.Stdout
 			_ = r.Stderr
@@ -91,7 +91,7 @@ func TestDirectExecutor_NilResultPrevention(t *testing.T) {
 			_ = r.Duration
 		}
 	})
-	
+
 	// Test timeout scenario
 	t.Run("Context Timeout", func(t *testing.T) {
 		exec, err := newDirectExecutorForTest()
@@ -101,13 +101,13 @@ func TestDirectExecutor_NilResultPrevention(t *testing.T) {
 		defer cancel()
 
 		result, execErr := executeDirectCommand(exec, ctx, []string{"echo", "test"})
-		
+
 		// Should not be nil regardless of timeout
 		assert.NotNil(t, result, "Result must never be nil on timeout")
 		if execErr != nil {
 			assert.True(t, execErr == context.DeadlineExceeded || execErr == context.Canceled)
 		}
-		
+
 		// Verify result structure is accessible
 		if r, ok := result.(*struct {
 			ExitCode int
@@ -123,7 +123,7 @@ func TestDirectExecutor_NilResultPrevention(t *testing.T) {
 // TestExecuteResponseCreation tests the response creation that was causing panic
 func TestExecuteResponseCreation(t *testing.T) {
 	// Simulate the exact scenario from service.go that was causing panic
-	
+
 	tests := []struct {
 		name   string
 		result interface{} // Using interface{} to test nil
@@ -222,7 +222,7 @@ func executeDirectCommand(exec interface{}, ctx context.Context, command []strin
 		}
 		return result, ctx.Err()
 	}
-	
+
 	// Normal execution simulation
 	return &struct {
 		ExitCode int
@@ -234,4 +234,4 @@ func executeDirectCommand(exec interface{}, ctx context.Context, command []strin
 		Stdout:   []byte("test output"),
 		Duration: 100,
 	}, nil
-} 
+}
