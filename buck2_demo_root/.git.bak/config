@@ -1,0 +1,14 @@
+[core]
+	repositoryformatversion = 0
+	filemode = true
+	bare = false
+	logallrefupdates = true
+	ignorecase = true
+
+[user]
+	name = kaoru2010
+	email = 254566+kaoru2010@users.noreply.github.com
+	signingKey = /Users/kaoru/.ssh/id_ed25519_git_sign_kaoru2010
+
+[gpg "ssh"]
+	allowedSignersFile = /Users/kaoru/.ssh/kaoru2010_git-allowed-signers.txt
