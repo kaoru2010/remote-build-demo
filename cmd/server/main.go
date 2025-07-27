@@ -31,21 +31,15 @@ func main() {
 		log.Fatalf("failed to initialize CAS store: %v", err)
 	}
 
-	// Initialize Executor (Docker + Nix)
-	dockerNixExecutor, err := executor.NewDockerNixExecutor()
-	if err != nil {
-		log.Fatalf("failed to initialize Docker+Nix executor: %v", err)
-	}
-
-	if !dockerNixExecutor.SupportsEnvironment() {
-		log.Fatalf("Docker+Nix environment is not supported on this system")
-	}
+	// Initialize ExecutorFactory with docker-nix as default
+	executorFactory := executor.NewExecutorFactory(executor.ExecutorTypeDockerNix)
+	log.Printf("ExecutorFactory initialized with default: %s", executorFactory.GetDefaultExecutorType())
 
 	// Initialize services
 	capabilitiesService := server.NewCapabilitiesService()
 	casService := server.NewCASService(casStore)
 	bytestreamService := server.NewByteStreamService(casStore)
-	executionService := execution.NewExecutionService(casStore, dockerNixExecutor)
+	executionService := execution.NewExecutionService(casStore, executorFactory)
 
 	// Initialize ActionCache service
 	actionCachePath := filepath.Join(*casPath, "..", "action_cache")
@@ -73,7 +67,7 @@ func main() {
 
 	log.Printf("Remote execution gRPC server listening at %v", lis.Addr())
 	log.Printf("Services: Capabilities, ContentAddressableStorage, ByteStream, Execution, ActionCache")
-	log.Printf("Executor: %s", dockerNixExecutor.Name())
+	log.Printf("ExecutorFactory: default=%s, supported=%v", executorFactory.GetDefaultExecutorType(), executorFactory.GetSupportedExecutorTypes())
 	log.Printf("CAS store: %s", *casPath)
 
 	if err := s.Serve(lis); err != nil {

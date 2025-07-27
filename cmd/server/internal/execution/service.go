@@ -24,16 +24,16 @@ import (
 type ExecutionService struct {
 	remoteexecution.UnimplementedExecutionServer
 	casStore         *casstore.CASStore
-	executor         executor.Executor
+	executorFactory  *executor.ExecutorFactory
 	workdirManager   *WorkdirManager
 	outputsCollector *OutputsCollector
 }
 
-// NewExecutionService creates a new ExecutionService instance
-func NewExecutionService(casStore *casstore.CASStore, exec executor.Executor) *ExecutionService {
+// NewExecutionService creates a new ExecutionService instance with ExecutorFactory
+func NewExecutionService(casStore *casstore.CASStore, executorFactory *executor.ExecutorFactory) *ExecutionService {
 	return &ExecutionService{
 		casStore:         casStore,
-		executor:         exec,
+		executorFactory:  executorFactory,
 		workdirManager:   NewWorkdirManager(casStore),
 		outputsCollector: NewOutputsCollector(casStore),
 	}
@@ -55,46 +55,46 @@ func (s *ExecutionService) classifyExecutionError(ctx context.Context, err error
 
 	// エラーメッセージに基づく分類
 	errStr := strings.ToLower(err.Error())
-	
+
 	// リソース関連エラー
-	if strings.Contains(errStr, "no space left") || 
-	   strings.Contains(errStr, "disk full") ||
-	   strings.Contains(errStr, "insufficient space") {
+	if strings.Contains(errStr, "no space left") ||
+		strings.Contains(errStr, "disk full") ||
+		strings.Contains(errStr, "insufficient space") {
 		return codes.ResourceExhausted, fmt.Sprintf("Insufficient disk space: %v", err)
 	}
-	
+
 	if strings.Contains(errStr, "cannot allocate memory") ||
-	   strings.Contains(errStr, "out of memory") ||
-	   strings.Contains(errStr, "memory limit exceeded") {
+		strings.Contains(errStr, "out of memory") ||
+		strings.Contains(errStr, "memory limit exceeded") {
 		return codes.ResourceExhausted, fmt.Sprintf("Insufficient memory: %v", err)
 	}
 
 	// Permission関連エラー
 	if strings.Contains(errStr, "permission denied") ||
-	   strings.Contains(errStr, "access denied") ||
-	   strings.Contains(errStr, "operation not permitted") {
+		strings.Contains(errStr, "access denied") ||
+		strings.Contains(errStr, "operation not permitted") {
 		return codes.PermissionDenied, fmt.Sprintf("Permission denied: %v", err)
 	}
 
 	// Not Found エラー
 	if strings.Contains(errStr, "no such file") ||
-	   strings.Contains(errStr, "file not found") ||
-	   strings.Contains(errStr, "command not found") {
+		strings.Contains(errStr, "file not found") ||
+		strings.Contains(errStr, "command not found") {
 		return codes.NotFound, fmt.Sprintf("File or command not found: %v", err)
 	}
 
 	// Invalid Argument エラー
 	if strings.Contains(errStr, "invalid argument") ||
-	   strings.Contains(errStr, "bad argument") ||
-	   strings.Contains(errStr, "illegal argument") {
+		strings.Contains(errStr, "bad argument") ||
+		strings.Contains(errStr, "illegal argument") {
 		return codes.InvalidArgument, fmt.Sprintf("Invalid argument: %v", err)
 	}
 
 	// Temporary/Transient エラー (リトライ可能)
 	if strings.Contains(errStr, "temporary failure") ||
-	   strings.Contains(errStr, "service unavailable") ||
-	   strings.Contains(errStr, "connection refused") ||
-	   strings.Contains(errStr, "network unreachable") {
+		strings.Contains(errStr, "service unavailable") ||
+		strings.Contains(errStr, "connection refused") ||
+		strings.Contains(errStr, "network unreachable") {
 		return codes.Unavailable, fmt.Sprintf("Temporary failure (retryable): %v", err)
 	}
 
@@ -102,9 +102,9 @@ func (s *ExecutionService) classifyExecutionError(ctx context.Context, err error
 	if strings.Contains(errStr, "docker: command not found") {
 		return codes.FailedPrecondition, "Docker is not available on this system"
 	}
-	
+
 	if strings.Contains(errStr, "docker daemon") ||
-	   strings.Contains(errStr, "cannot connect to docker") {
+		strings.Contains(errStr, "cannot connect to docker") {
 		return codes.Unavailable, "Docker daemon is not running or accessible"
 	}
 
@@ -116,8 +116,8 @@ func (s *ExecutionService) classifyExecutionError(ctx context.Context, err error
 func (s *ExecutionService) Execute(req *remoteexecution.ExecuteRequest, stream remoteexecution.Execution_ExecuteServer) error {
 	// gRPCストリームからcontextを取得
 	ctx := stream.Context()
-	
-	log.Printf("🚀 Execute called - %s executor", s.executor.Name())
+
+	log.Printf("🚀 Execute called")
 
 	// ExecuteRequestの詳細な内容をdump
 	log.Printf("📋 ExecuteRequest Details:")
@@ -132,6 +132,11 @@ func (s *ExecutionService) Execute(req *remoteexecution.ExecuteRequest, stream r
 		log.Printf("  ActionDigest: nil")
 	}
 
+	// Platform情報を取得してExecutorを決定
+	var platform *remoteexecution.Platform
+	var currentExecutor executor.Executor
+	var err error
+
 	// CAS から Action と Command を取得
 	var command []string
 	var envVars map[string]string = make(map[string]string)
@@ -140,7 +145,6 @@ func (s *ExecutionService) Execute(req *remoteexecution.ExecuteRequest, stream r
 
 	if req.ActionDigest != nil && req.ActionDigest.Hash != "" {
 		// CAS から Action を取得
-		var err error
 		action, err = s.casStore.GetAction(req.ActionDigest)
 		if err != nil {
 			log.Printf("❌ Failed to get action: %v", err)
@@ -155,6 +159,7 @@ func (s *ExecutionService) Execute(req *remoteexecution.ExecuteRequest, stream r
 			}
 
 			command = cmd.Arguments
+			platform = cmd.Platform // Platform情報を取得
 			log.Printf("✅ Retrieved command from CAS: %v", command)
 
 			// 環境変数を設定
@@ -180,9 +185,22 @@ func (s *ExecutionService) Execute(req *remoteexecution.ExecuteRequest, stream r
 			log.Printf("📂 Working directory prepared: %s", workDir)
 		}
 	} else {
-		// デフォルトコマンド
-		command = []string{"echo", fmt.Sprintf("Hello World from %s executor!", s.executor.Name())}
+		// デフォルトコマンド - Executorは後で決定
+		command = []string{"echo", "Hello World from executor!"}
 		log.Printf("🔧 Using default command: %v", command)
+	}
+
+	// Platform情報に基づいてExecutorを作成
+	s.executorFactory.PrintPlatformProperties(platform)
+	currentExecutor, err = s.executorFactory.CreateExecutor(platform)
+	if err != nil {
+		return status.Errorf(codes.Internal, "failed to create executor: %v", err)
+	}
+	log.Printf("🎯 Using executor: %s", currentExecutor.Name())
+
+	// デフォルトコマンドの場合はexecutor名を含める
+	if len(command) == 2 && command[0] == "echo" && command[1] == "Hello World from executor!" {
+		command[1] = fmt.Sprintf("Hello World from %s executor!", currentExecutor.Name())
 	}
 
 	// 実行時刻の設定
@@ -201,7 +219,7 @@ func (s *ExecutionService) Execute(req *remoteexecution.ExecuteRequest, stream r
 		Timeout:     30 * time.Second, // デフォルトタイムアウト
 	}
 
-	result, err := s.executor.Execute(ctx, execCtx)
+	result, err := currentExecutor.Execute(ctx, execCtx)
 
 	executionEnd := time.Now()
 	outputUploadStart := executionEnd
@@ -212,7 +230,7 @@ func (s *ExecutionService) Execute(req *remoteexecution.ExecuteRequest, stream r
 
 	if err != nil {
 		log.Printf("❌ Execution failed: %v", err)
-		
+
 		// 新しいエラー分類関数を使用
 		statusCode, statusMessage = s.classifyExecutionError(ctx, err)
 		executionError = err
@@ -238,7 +256,7 @@ func (s *ExecutionService) Execute(req *remoteexecution.ExecuteRequest, stream r
 
 	// ExecutedActionMetadataを作成
 	executedActionMetadata := &remoteexecution.ExecutedActionMetadata{
-		Worker:                         fmt.Sprintf("%s-worker-1", s.executor.Name()),
+		Worker:                         fmt.Sprintf("%s-worker-1", currentExecutor.Name()),
 		QueuedTimestamp:                timestamppb.New(queuedTime),
 		WorkerStartTimestamp:           timestamppb.New(workerStartTime),
 		WorkerCompletedTimestamp:       timestamppb.New(workerEndTime),
@@ -281,7 +299,7 @@ func (s *ExecutionService) Execute(req *remoteexecution.ExecuteRequest, stream r
 	}
 
 	// Operationを作成
-	operationName := fmt.Sprintf("operations/%s-%d", s.executor.Name(), time.Now().Unix())
+	operationName := fmt.Sprintf("operations/%s-%d", currentExecutor.Name(), time.Now().Unix())
 	operation := &longrunning.Operation{
 		Name: operationName,
 		Done: true,
@@ -323,9 +341,21 @@ func (s *ExecutionService) WaitExecution(req *remoteexecution.WaitExecutionReque
 	outputUploadStart := now.Add(-2 * time.Second) // 2秒前に出力アップロード開始
 	workerEndTime := now                           // 現在時刻でワーカー完了
 
+	// デフォルトexecutorでwait処理（実際にはどのexecutorかは分からないため）
+	defaultExecutor, err := s.executorFactory.CreateExecutor(nil)
+	if err != nil {
+		log.Printf("⚠️ Failed to create default executor for WaitExecution: %v", err)
+		defaultExecutor = nil
+	}
+
+	executorName := "unknown"
+	if defaultExecutor != nil {
+		executorName = defaultExecutor.Name()
+	}
+
 	// WaitExecution用のExecutedActionMetadataを作成
 	waitExecutedActionMetadata := &remoteexecution.ExecutedActionMetadata{
-		Worker:                         fmt.Sprintf("%s-worker-wait", s.executor.Name()),
+		Worker:                         fmt.Sprintf("%s-worker-wait", executorName),
 		QueuedTimestamp:                timestamppb.New(queuedTime),
 		WorkerStartTimestamp:           timestamppb.New(workerStartTime),
 		WorkerCompletedTimestamp:       timestamppb.New(workerEndTime),
@@ -341,7 +371,7 @@ func (s *ExecutionService) WaitExecution(req *remoteexecution.WaitExecutionReque
 	executeResp := &remoteexecution.ExecuteResponse{
 		Result: &remoteexecution.ActionResult{
 			ExitCode:          0,
-			StdoutRaw:         []byte(fmt.Sprintf("Hello World from %s WaitExecution!", s.executor.Name())),
+			StdoutRaw:         []byte(fmt.Sprintf("Hello World from %s WaitExecution!", executorName)),
 			StderrRaw:         []byte(""),
 			ExecutionMetadata: waitExecutedActionMetadata, // ExecutedActionMetadataを追加
 		},
