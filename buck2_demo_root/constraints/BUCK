@@ -1,0 +1,16 @@
+constraint_setting(
+    name = "executor",
+    visibility = ["PUBLIC"],
+)
+
+constraint_value(
+    name = "executor-direct",
+    constraint_setting = ":executor",
+    visibility = ["PUBLIC"],
+)
+
+constraint_value(
+    name = "executor-docker-nix",
+    constraint_setting = ":executor",
+    visibility = ["PUBLIC"],
+)

@@ -1,22 +1,18 @@
-# @lint-ignore BUCKLINT missing-oncall-call-severe This file is unowned and will be deleted without notice (due to not having an owner to contact).  Do not depend on this file
 load(":defs.bzl", "platforms")
-load(":direct.bzl", "direct_platforms")
+platforms(
+    name = "platforms",
+)
 
-# Docker-Nix execution platform
-platforms(name = "docker-nix-platform")
-
-# Direct execution platform  
-direct_platforms(name = "direct-platform")
-
-# Default platform selection (currently docker-nix)
-platforms(name = "platforms")
-
-# Execution platforms collection for dynamic switching
-execution_platforms(
-    name = "all_platforms",
-    platforms = [
-        ":docker-nix-platform",
-        ":direct-platform",
+config_setting(
+    name = "config_setting_docker_nix",
+    constraint_values = [
+        "//constraints:executor-docker-nix",
     ],
-    fallback = "error",
+)
+
+config_setting(
+    name = "config_setting_direct",
+    constraint_values = [
+        "//constraints:executor-direct",
+    ],
 )

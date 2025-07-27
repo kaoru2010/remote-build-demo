@@ -12,7 +12,9 @@ genrule(
     name = "hello_docker_nix",
     out = "docker_nix_out.txt",
     cmd = "echo BUILT BY DOCKER-NIX EXECUTOR> $OUT",
-    compatible_with = ["//platforms:docker-nix-platform"],
+    exec_compatible_with = [
+        "//platforms:config_setting_docker_nix",
+    ],
 )
 
 # Direct execution specific genrule
@@ -20,5 +22,7 @@ genrule(
     name = "hello_direct",
     out = "direct_out.txt", 
     cmd = "echo BUILT BY DIRECT EXECUTOR> $OUT",
-    compatible_with = ["//platforms:direct-platform"],
+    exec_compatible_with = [
+        "//platforms:config_setting_direct",
+    ],
 )
