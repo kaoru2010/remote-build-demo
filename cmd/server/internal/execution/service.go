@@ -273,7 +273,7 @@ func (s *ExecutionService) Execute(req *remoteexecution.ExecuteRequest, stream r
 	var exitCode int32 = 1
 	var stdout []byte
 	var stderr []byte
-	
+
 	if result != nil {
 		exitCode = int32(result.ExitCode)
 		stdout = result.Stdout
