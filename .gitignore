@@ -72,3 +72,4 @@ test-input-output
 
 # Nix execution workspace
 nix_root/workspace/
+.claude/settings.local.json
