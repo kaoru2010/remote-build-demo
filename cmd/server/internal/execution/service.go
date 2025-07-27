@@ -269,11 +269,30 @@ func (s *ExecutionService) Execute(req *remoteexecution.ExecuteRequest, stream r
 	}
 
 	// ExecuteResponseを作成
+	// resultがnilの場合のデフォルト値を設定
+	var exitCode int32 = 1
+	var stdout []byte
+	var stderr []byte
+	
+	if result != nil {
+		exitCode = int32(result.ExitCode)
+		stdout = result.Stdout
+		stderr = result.Stderr
+	} else {
+		// resultがnilの場合は実行エラーとして扱う
+		log.Printf("⚠️ ExecutionResult is nil, using default error values")
+		if executionError != nil {
+			stderr = []byte(executionError.Error())
+		} else {
+			stderr = []byte("Execution failed: unknown error")
+		}
+	}
+
 	executeResp := &remoteexecution.ExecuteResponse{
 		Result: &remoteexecution.ActionResult{
-			ExitCode:          int32(result.ExitCode),
-			StdoutRaw:         result.Stdout,
-			StderrRaw:         result.Stderr,
+			ExitCode:          exitCode,
+			StdoutRaw:         stdout,
+			StderrRaw:         stderr,
 			OutputFiles:       outputFiles,
 			OutputDirectories: outputDirectories,
 			ExecutionMetadata: executedActionMetadata,

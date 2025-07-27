@@ -85,7 +85,13 @@ func (e *DirectExecutor) Execute(ctx context.Context, execCtx *ExecutionContext)
 
 	// Context の早期チェック
 	if ctx.Err() != nil {
-		return nil, ctx.Err()
+		// 早期チェックでもresultを初期化して返す
+		result := &ExecutionResult{
+			Duration: 0,
+			ExitCode: 1,
+			Stderr:   []byte("Context error before execution"),
+		}
+		return result, ctx.Err()
 	}
 
 	// ワークスペースディレクトリを準備
@@ -97,7 +103,13 @@ func (e *DirectExecutor) Execute(ctx context.Context, execCtx *ExecutionContext)
 
 	// Context の再チェック（ワークスペース準備後）
 	if ctx.Err() != nil {
-		return nil, ctx.Err()
+		// ワークスペース準備後でもresultを初期化して返す
+		result := &ExecutionResult{
+			Duration: time.Since(startTime),
+			ExitCode: 1,
+			Stderr:   []byte("Context error after workspace preparation"),
+		}
+		return result, ctx.Err()
 	}
 
 	// サンドボックス化された環境変数を構築
@@ -138,10 +150,14 @@ func (e *DirectExecutor) Execute(ctx context.Context, execCtx *ExecutionContext)
 		// Context関連エラーを最初にチェック
 		if ctx.Err() == context.Canceled {
 			log.Printf("🚫 [%s] Execution was cancelled", e.Name())
+			result.ExitCode = 1
+			result.Stderr = []byte("Execution cancelled")
 			return result, context.Canceled
 		}
 		if ctx.Err() == context.DeadlineExceeded {
 			log.Printf("⏰ [%s] Execution timed out", e.Name())
+			result.ExitCode = 1
+			result.Stderr = []byte("Execution timed out")
 			return result, context.DeadlineExceeded
 		}
 	}
