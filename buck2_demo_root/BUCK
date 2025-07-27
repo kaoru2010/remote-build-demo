@@ -1,7 +1,24 @@
 # A list of available rules and their signatures can be found here: https://buck2.build/docs/prelude/globals/
 
+# Default genrule - uses default platform
 genrule(
     name = "hello_world",
     out = "out.txt",
     cmd = "echo BUILT BY BUCK2> $OUT",
+)
+
+# Docker-Nix specific genrule
+genrule(
+    name = "hello_docker_nix",
+    out = "docker_nix_out.txt",
+    cmd = "echo BUILT BY DOCKER-NIX EXECUTOR> $OUT",
+    compatible_with = ["//platforms:docker-nix-platform"],
+)
+
+# Direct execution specific genrule
+genrule(
+    name = "hello_direct",
+    out = "direct_out.txt", 
+    cmd = "echo BUILT BY DIRECT EXECUTOR> $OUT",
+    compatible_with = ["//platforms:direct-platform"],
 )

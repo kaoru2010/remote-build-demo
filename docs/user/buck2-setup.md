@@ -88,6 +88,12 @@ BUILD SUCCEEDED
 buck2 build //your/target:name --remote-only -v 5
 ```
 
+## Execution Platform切り替え
+
+Buck2でのExecutor（Docker-NixまたはDirect）切り替えについては：
+
+**[Buck2 Execution Platform切り替えデモ](../../buck2_demo_root/README.md)**
+
 ## 参考リンク
 
 - [Buck2公式ドキュメント](https://buck2.build/docs/)

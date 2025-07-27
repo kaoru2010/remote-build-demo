@@ -25,7 +25,12 @@
 
 [build]
   # execution_platforms = prelude//platforms:default
-  execution_platforms = root//platforms:platforms
+  # Default: use all available platforms with target compatibility selection
+  execution_platforms = root//platforms:all_platforms
+  
+  # Alternative: specify single platform
+  # execution_platforms = root//platforms:docker-nix-platform
+  # execution_platforms = root//platforms:direct-platform
 
 [buck2_re_client]
   action_cache_address = grpc://localhost:50051
