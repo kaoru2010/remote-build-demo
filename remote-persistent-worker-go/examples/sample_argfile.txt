@@ -1,0 +1,9 @@
+# Sample argument file for Remote Persistent Worker
+# This demonstrates @argfile, -flagfile=, --flagfile= support
+
+# Output file path
+output/sample.txt
+
+# Additional arguments (commented out for this demo)
+# --verbose
+# --format=json 
