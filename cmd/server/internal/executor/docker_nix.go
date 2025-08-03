@@ -244,7 +244,7 @@ func (e *DockerNixExecutor) buildDockerCommand(script string) *exec.Cmd {
 func (e *DockerNixExecutor) buildDockerCommandWithContext(ctx context.Context, script string, execCtx *ExecutionContext) *exec.Cmd {
 	// NIX_DEVELOP 環境変数から nix develop のパラメータを取得
 	nixDevelopTarget := execCtx.Environment["NIX_DEVELOP"]
-	
+
 	var dockerArgs []string
 	if nixDevelopTarget != "" {
 		// NIX_DEVELOP が指定されている場合は、そのパラメータを使用
