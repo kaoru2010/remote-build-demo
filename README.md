@@ -2,6 +2,13 @@
 
 Buck2/Bazel用のRemote Execution APIサーバーです。
 
+## 主な機能
+
+- **複数のExecution Platform**: Direct実行 / Docker-Nix環境
+- **Nix環境の柔軟な切り替え**: `NIX_DEVELOP`環境変数で異なるNix開発環境を指定可能
+- **Content Addressable Storage (CAS)**: 効率的なアーティファクト管理
+- **アクションキャッシュ**: ビルド結果の再利用による高速化
+
 ## クイックスタート
 
 ```bash
