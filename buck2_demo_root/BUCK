@@ -7,11 +7,37 @@ genrule(
     cmd = "echo BUILT BY BUCK2> $OUT",
 )
 
-# Docker-Nix specific genrule
+# Docker-Nix specific genrule - デフォルト環境（NIX_DEVELOP無し）
 genrule(
-    name = "hello_docker_nix",
-    out = "docker_nix_out.txt",
-    cmd = "echo BUILT BY DOCKER-NIX EXECUTOR> $OUT",
+    name = "hello_docker_nix_default",
+    out = "docker_nix_default_out.txt",
+    cmd = "echo BUILT BY DOCKER-NIX DEFAULT ENV> $OUT && bash --version >> $OUT",
+    exec_compatible_with = [
+        "//platforms:config_setting_docker_nix",
+    ],
+)
+
+# Docker-Nix specific genrule - hello環境
+genrule(
+    name = "hello_docker_nix_hello",
+    out = "docker_nix_hello_out.txt",
+    cmd = "echo BUILT BY DOCKER-NIX HELLO ENV> $OUT && hello --version >> $OUT && echo '=== Cowsay Test ===' >> $OUT && echo 'Hello from Nix!' | cowsay >> $OUT",
+    env = {
+        "NIX_DEVELOP": ".#hello",
+    },
+    exec_compatible_with = [
+        "//platforms:config_setting_docker_nix",
+    ],
+)
+
+# Docker-Nix specific genrule - nodejs環境
+genrule(
+    name = "hello_docker_nix_nodejs",
+    out = "docker_nix_nodejs_out.txt", 
+    cmd = "echo BUILT BY DOCKER-NIX NODEJS ENV> $OUT && node --version >> $OUT && yarn --version >> $OUT",
+    env = {
+        "NIX_DEVELOP": ".#nodejs",
+    },
     exec_compatible_with = [
         "//platforms:config_setting_docker_nix",
     ],

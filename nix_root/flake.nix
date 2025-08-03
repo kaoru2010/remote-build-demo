@@ -27,6 +27,38 @@
             fi
           '';
         };
+
+        # hello 環境 - 追加パッケージ
+        devShells.hello = pkgs.mkShell {
+          buildInputs = with pkgs; [
+            bash
+            bats
+            hello
+            cowsay
+          ];
+
+          shellHook = ''
+            echo "🌟 Hello environment loaded!"
+            echo "Available commands: hello, cowsay"
+            hello --version
+          '';
+        };
+
+        # nodejs 環境 - Node.js 開発用
+        devShells.nodejs = pkgs.mkShell {
+          buildInputs = with pkgs; [
+            bash
+            bats
+            nodejs
+            yarn
+          ];
+
+          shellHook = ''
+            echo "🚀 Node.js environment loaded!"
+            echo "Node.js version: $(node --version)"
+            echo "Yarn version: $(yarn --version)"
+          '';
+        };
       }
     );
 }

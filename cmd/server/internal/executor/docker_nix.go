@@ -106,7 +106,7 @@ func (e *DockerNixExecutor) Execute(ctx context.Context, execCtx *ExecutionConte
 	script := e.buildExecutionScript(execCtx, workspaceDir != "")
 
 	// Docker Compose コマンドを実行 - Contextを考慮
-	dockerCmd := e.buildDockerCommandWithContext(ctx, script)
+	dockerCmd := e.buildDockerCommandWithContext(ctx, script, execCtx)
 	dockerCmd.Dir = e.nixRootPath
 
 	// タイムアウト処理の追加設定
@@ -115,7 +115,7 @@ func (e *DockerNixExecutor) Execute(ctx context.Context, execCtx *ExecutionConte
 		ctx, cancel = context.WithTimeout(ctx, execCtx.Timeout)
 		defer cancel()
 		// コマンドのcontextも更新
-		dockerCmd = e.buildDockerCommandWithContext(ctx, script)
+		dockerCmd = e.buildDockerCommandWithContext(ctx, script, execCtx)
 		dockerCmd.Dir = e.nixRootPath
 	}
 
@@ -241,10 +241,24 @@ func (e *DockerNixExecutor) buildDockerCommand(script string) *exec.Cmd {
 }
 
 // buildDockerCommandWithContext constructs the Docker Compose command with context support
-func (e *DockerNixExecutor) buildDockerCommandWithContext(ctx context.Context, script string) *exec.Cmd {
-	dockerArgs := []string{
-		"compose", "run", "--rm", "nix-shell",
-		"nix", "develop", "--command", "bash", "-c", script,
+func (e *DockerNixExecutor) buildDockerCommandWithContext(ctx context.Context, script string, execCtx *ExecutionContext) *exec.Cmd {
+	// NIX_DEVELOP 環境変数から nix develop のパラメータを取得
+	nixDevelopTarget := execCtx.Environment["NIX_DEVELOP"]
+	
+	var dockerArgs []string
+	if nixDevelopTarget != "" {
+		// NIX_DEVELOP が指定されている場合は、そのパラメータを使用
+		log.Printf("🔧 [%s] Using NIX_DEVELOP target: %s", e.Name(), nixDevelopTarget)
+		dockerArgs = []string{
+			"compose", "run", "--rm", "nix-shell",
+			"nix", "develop", nixDevelopTarget, "--command", "bash", "-c", script,
+		}
+	} else {
+		// デフォルトの nix develop を使用
+		dockerArgs = []string{
+			"compose", "run", "--rm", "nix-shell",
+			"nix", "develop", "--command", "bash", "-c", script,
+		}
 	}
 	return exec.CommandContext(ctx, "docker", dockerArgs...)
 }
